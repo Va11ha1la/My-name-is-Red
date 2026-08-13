@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <title>机甲 · 技术底座</title>
+    <!-- 样式由 src/main.js 里 import "./style.css" 引入。
+         不要改回 <link href="/src/style.css">：dev 模式下 Vite 会把 CSS
+         包成 JS 模块返回给 HMR，<link> 拿到 JS 就整套样式失效，
+         而生产构建是正常的 —— 这种只在 dev 崩的差异极难排查。 -->
+  </head>
+  <body>
+    <main id="app">
+      <div id="stage"></div>
+
+      <!-- 调试浮层：当前 clip、混合权重、速度。debug.js 填内容 -->
+      <aside id="debug" aria-live="off"></aside>
+
+      <!-- 玩法浮层：血/关卡进度/敌人/本关教什么/出口提示。hud.js 填内容。
+           和 #debug 分开 —— 那个按 H 能藏，这个藏了就没法玩。 -->
+      <section id="hud">
+        <div id="hud-bar"><i></i></div>
+        <div id="hud-meta"></div>
+        <div id="hud-boons"></div>
+      </section>
+      <div id="hud-center"></div>
+
+      <div id="hint">
+        <strong>机甲技术底座</strong>
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动 · 人形按 <kbd>Shift</kbd> 疾跑 · 鼠标拖拽转视角</span>
+        <span>招式在右侧面板 —— 可以直接点，也可以按按钮上标的键（标「点」的只能点）</span>
+        <span><kbd>N</kbd> 跳跃（空中再按 = <strong>二段跳</strong>，落地自动翻滚）· <strong>靠墙时按 <kbd>N</kbd> = 墙跑</strong>，墙上再按 = 蹬墙跃出，落地翻滚</span>
+        <span><kbd>5</kbd> <strong>裂变重组</strong>（解体→旋涡→重组，首次按会加载 5.5MB） · <kbd>7</kbd> <strong>人形⇄可驾驶摩托</strong>（v6 一体化资产，首次按加载 11MB；变形完直接能开，不换模型）</span>
+        <span>摩托形态：<kbd>W</kbd> 油门 · <kbd>W</kbd>+<kbd>Shift</kbd> <strong>抬头加速</strong> · <kbd>S</kbd> 刹车/倒车 · <kbd>A</kbd><kbd>D</kbd> 打把（车身相对，停着打把不转向）· <kbd>7</kbd> 变回人形</span>
+        <span><kbd>\</kbd> 刀光方向校准</span>
+        <span><strong>战役</strong>：线性 11 关（5 杂鱼 + 3 过渡 + 3 Boss）· 清场后走进门 = 下一关 · <kbd>Enter</kbd> 败北后重打本关 · <code>?level=b1</code> 跳关 · <code>?scene=arena</code> 自由模式</span>
+        <span><strong>法术</strong>：<kbd>,</kbd> 朱雀符（飞行弹）· <kbd>.</kbd> 落雷符（前方三道）· <kbd>/</kbd> 墨盾（1.5s 无敌）</span>
+        <span>调试：<kbd>Alt</kbd>+<kbd>,</kbd> 上一间 · <kbd>Alt</kbd>+<kbd>.</kbd> 下一间 · <kbd>Alt</kbd>+<kbd>`</kbd> 立刻清场开门 · <kbd>Alt</kbd>+<kbd>E</kbd> 清除 Boss（共 8 个场景，<code>?scene=id</code>）</span>
+        <span><kbd>Alt</kbd>+<kbd>N</kbd> NPR 开关 · <kbd>Alt</kbd>+<kbd>B</kbd> 骨架 · <kbd>Alt</kbd>+<kbd>M</kbd> MotionBricks · <kbd>Alt</kbd>+<kbd>/</kbd> 网格 · <kbd>H</kbd> 隐藏面板 · <kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>9</kbd> 逐条播放 · <kbd>0</kbd> 退出预览</span>
+        <span>按住 <kbd>Z</kbd>/<kbd>X</kbd>/<kbd>C</kbd>/<kbd>V</kbd>/<kbd>F</kbd>/<kbd>Q</kbd> 切换 MotionBricks 风格</span>
+      </div>
+
+      <!-- 招式面板。按钮由 src/movepanel.js 从 MOVES 数组生成 —— 不要在这里
+           手写招式列表，那会变成第二份清单，加一个动作就得改两处。 -->
+      <aside id="moves"></aside>
+
+      <div id="loading">加载模型…</div>
+
+      <!-- 触屏摇杆，桌面端自动隐藏 -->
+      <div id="touch">
+        <div id="move-pad"><i></i></div>
+      </div>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

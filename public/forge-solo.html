@@ -1,0 +1,115 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>html,body{margin:0;background:#111;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">
+{"imports":{"three":"/node_modules/three/build/three.module.js",
+            "three/addons/":"/node_modules/three/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from "three";
+import { ForgeCasting } from "/src/forge/index.js";
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(1280, 720);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x14100e);
+
+/* 灯光是这份验证的**核心**：实体材质要接光才有暗面。
+   没有灯的话 MeshStandardMaterial 全黑，会误判成"技能没放出来"。 */
+const key = new THREE.DirectionalLight(0xfff2e8, 2.6);
+key.position.set(6, 9, 4);
+key.castShadow = true;
+key.shadow.mapSize.set(1024, 1024);
+key.shadow.camera.left = -12; key.shadow.camera.right = 12;
+key.shadow.camera.top = 12; key.shadow.camera.bottom = -12;
+scene.add(key);
+scene.add(new THREE.AmbientLight(0x4a3f38, 1.1));
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(40, 40),
+  new THREE.MeshStandardMaterial({ color: 0x6b625c, roughness: 1 })
+);
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+// 一个和角色差不多高的参照物，用来判断技能的尺度对不对
+const ref = new THREE.Mesh(
+  new THREE.BoxGeometry(0.7, 1.8, 0.5),
+  new THREE.MeshStandardMaterial({ color: 0x2a2522, roughness: 0.9 })
+);
+ref.position.set(-2.2, 0.9, 0);
+ref.castShadow = true;
+scene.add(ref);
+
+const camera = new THREE.PerspectiveCamera(46, 1280 / 720, 0.1, 200);
+camera.position.set(0, 4.2, 11);
+camera.lookAt(0, 1.0, 0);
+
+const forge = new ForgeCasting({ scene });
+forge.setViewport(1280, 720, 1);
+
+const origin = new THREE.Vector3(0, 0, 0);
+/* 方向按技能分别给。
+   ── 为什么不能统一用 (0,0,-1) ──
+   相机在 +Z 看向原点，矛沿 -Z 就是**飞向远处**，屏幕上越飞越小，
+   最后是个小点 —— 我一度以为是矛没射出去，其实是视角选错了。
+   直线技能要**横着飞过画面**才看得清它的长度和形状。 */
+const DIRS = {
+  shock: new THREE.Vector3(0, 0, -1),
+  pierce: new THREE.Vector3(1, 0, -0.15).normalize(),   // 横向掠过
+  ember: new THREE.Vector3(0, 0, -1),
+  rend: new THREE.Vector3(0, 0, -1),
+};
+const dir = new THREE.Vector3(0, 0, -1);
+
+let clock = 0;
+window.__solo = {
+  cast(id, distance = 8) {
+    forge.clear();
+    clock = 0;
+    forge.cast(id, origin, DIRS[id] ?? dir, distance);
+  },
+  /** 推进到生命的某个比例，用固定步长 —— 和帧率无关，可复现。 */
+  advanceTo(fraction) {
+    const a = forge.active[0];
+    if (!a) return false;
+    const target = a.duration * fraction;
+    const step = 1 / 120;
+    let guard = 0;
+    while (clock < target && guard++ < 2000) {
+      clock += step;
+      forge.update(step, { time: clock });
+      if (!forge.active.length) break;
+    }
+    renderer.render(scene, camera);
+    return true;
+  },
+  active: () => forge.active.map((a) => a.id),
+  /** 摊开一个技能的所有 mesh 的世界坐标 —— 定位"东西没长在该在的地方"。 */
+  dump(id) {
+    const a = forge.abilities.get(id);
+    if (!a) return null;
+    const out = [];
+    a.group.updateMatrixWorld(true);
+    a.group.traverse((n) => {
+      if (!n.isMesh && !n.isInstancedMesh) return;
+      const e = n.matrixWorld.elements;
+      out.push({
+        type: n.isInstancedMesh ? "instanced" : "mesh",
+        count: n.count ?? 1,
+        world: [+e[12].toFixed(2), +e[13].toFixed(2), +e[14].toFixed(2)],
+        scale: [+n.scale.x.toFixed(2), +n.scale.y.toFixed(2), +n.scale.z.toFixed(2)],
+        autoUpdate: n.matrixAutoUpdate,
+      });
+    });
+    return { u: +a.u.toFixed(2), phase: a.phase, meshes: out };
+  },
+  ready: true,
+};
+renderer.render(scene, camera);
+</script>

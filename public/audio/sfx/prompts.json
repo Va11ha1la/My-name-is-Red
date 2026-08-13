@@ -1,0 +1,105 @@
+{
+  "model_id": "eleven_text_to_sound_v2",
+  "direction": "Heavy eastern mecha, massive steel odachi, precise servos, restrained crimson energy, paper-white electric arcs, close dry game mix, no music and no voice.",
+  "cues": [
+    {
+      "id": "dash.servo",
+      "file": "dash-servo.mp3",
+      "duration_seconds": 0.55,
+      "prompt_influence": 0.78,
+      "text": "Dry isolated one-shot. A heavy humanoid combat mech snaps its leg actuators and back thrusters into a sudden forward dash. Precise powerful servo clack, compact pneumatic release, short restrained turbine burst. Close perspective, punchy transient, clean tail. No footsteps, no weapon swing, no impact, no music, no voice, minimal reverb."
+    },
+    {
+      "id": "dash.whoosh",
+      "file": "dash-whoosh.mp3",
+      "duration_seconds": 0.7,
+      "prompt_influence": 0.8,
+      "text": "Dry isolated one-shot for a third-person action game. A massive futuristic steel odachi performs an extremely fast diagonal slash during a forward dash. Sharp metallic blade whoosh, forceful air displacement, subtle crimson energy crackle. Close perspective, very fast attack, punchy transient, clean short tail. No impact, no footsteps, no music, no voice, minimal reverb."
+    },
+    {
+      "id": "dash.hit",
+      "file": "dash-hit.mp3",
+      "duration_seconds": 0.55,
+      "prompt_influence": 0.82,
+      "text": "Dry isolated one-shot. A huge futuristic steel odachi strikes heavy armored metal at high speed. Dense blade-on-armor impact, hard metallic bite, brief sparks, compact low-frequency body. Aggressive and readable in a game mix. No sword swing, no explosion, no music, no voice, no long ambience."
+    },
+    {
+      "id": "plunge.descent",
+      "file": "plunge-descent.mp3",
+      "duration_seconds": 0.95,
+      "prompt_influence": 0.75,
+      "text": "Dry isolated descending movement stem. A two-ton humanoid mech drops rapidly from the air with a giant sword pointed toward the ground. Air pressure accelerates from a restrained rush into a deep violent dive, with subtle armor vibration and servo strain. No landing, no impact, no music, no voice, clean ending for layering."
+    },
+    {
+      "id": "plunge.land",
+      "file": "plunge-land.mp3",
+      "duration_seconds": 0.8,
+      "prompt_influence": 0.82,
+      "text": "Dry isolated one-shot. A two-ton humanoid combat mech and massive steel sword slam vertically into cracked stone. Immediate dense ground impact, deep sub body, stone fracture and a short outward debris burst. Powerful but compact game sound, close perspective. No falling whoosh, no music, no voice, no long cinematic reverb."
+    },
+    {
+      "id": "plunge.hit",
+      "file": "plunge-hit.mp3",
+      "duration_seconds": 0.6,
+      "prompt_influence": 0.82,
+      "text": "Dry isolated hit confirmation layer. A massive descending steel blade crushes armored machinery into stone. Brutal metal compression, sharp blade bite, small electrical spark shower, compact low-frequency punch. No falling sound, no separate ground explosion, no music, no voice, minimal tail."
+    },
+    {
+      "id": "spellBolt.charge",
+      "file": "spell-bolt-charge.mp3",
+      "duration_seconds": 0.9,
+      "prompt_influence": 0.76,
+      "text": "Dry isolated magical charge stem for a black-white-crimson eastern mecha game. A paper talisman seal unfolds as ink-like energy converges between mechanical hands. Fine paper flutter, reverse suction, delicate ceramic chimes and restrained crimson electrical tension rising toward release. No release, no thunder strike, no music, no voice."
+    },
+    {
+      "id": "spellBolt.release",
+      "file": "spell-bolt-release.mp3",
+      "duration_seconds": 0.55,
+      "prompt_influence": 0.82,
+      "text": "Dry isolated one-shot. A mechanical caster slams both hands down and releases a paper talisman spell. Tight energy snap, ink-like suction collapse and a sharp white-crimson electrical crack. Immediate transient, close perspective. No impact, no distant thunder, no music, no voice, clean tail."
+    },
+    {
+      "id": "spellBolt.impact",
+      "file": "spell-bolt-impact.mp3",
+      "duration_seconds": 0.8,
+      "prompt_influence": 0.8,
+      "text": "Dry isolated one-shot. Three narrow supernatural lightning bolts strike stone in a rapid near-simultaneous cluster. Paper-white electric cracks, restrained crimson arcs, stone chips and a compact thunder body. Close third-person game perspective, sharp and readable. No charge, no music, no voice, short tail."
+    },
+    {
+      "id": "spellBolt.hit",
+      "file": "spell-bolt-hit.mp3",
+      "duration_seconds": 0.5,
+      "prompt_influence": 0.82,
+      "text": "Dry isolated hit confirmation one-shot. A concentrated supernatural lightning bolt penetrates heavy mechanical armor. Sharp electrical tear, metal snap, brief overloaded servo glitch and compact low punch. No thunder ambience, no spell charge, no music, no voice."
+    },
+    {
+      "id": "stormLance.release",
+      "file": "storm-lance-release.mp3",
+      "duration_seconds": 0.5,
+      "prompt_influence": 0.82,
+      "text": "Dry isolated one-shot. A heavy eastern combat mech thrusts one hand forward and launches a spear-like bundle of paper-white lightning with restrained crimson edges. Hard electrical muzzle snap, servo recoil, extremely fast attack. No travel tail, no impact, no thunder ambience, no music, no voice."
+    },
+    {
+      "id": "stormLance.travel",
+      "file": "storm-lance-travel.mp3",
+      "duration_seconds": 1.5,
+      "prompt_influence": 0.74,
+      "loop": true,
+      "text": "Seamless isolated loop stem. A tightly bundled supernatural lightning spear races through air, with continuous high-voltage filament chatter, narrow electric hiss and subtle rushing air. Paper-white electricity with restrained crimson energy character, stable intensity, no beginning or ending transient. No impact, no thunder boom, no music, no voice."
+    },
+    {
+      "id": "stormLance.impact",
+      "file": "storm-lance-impact.mp3",
+      "duration_seconds": 0.8,
+      "prompt_influence": 0.82,
+      "text": "Dry isolated one-shot. The tip of a spear-like lightning bundle reaches its target point and collapses into a violent electrical bloom. Sharp white-crimson arc snap, ionized air burst, stone scorch and a dense compact thunder body. No launch, no travel sound, no music, no voice, short tail."
+    },
+    {
+      "id": "stormLance.hit",
+      "file": "storm-lance-hit.mp3",
+      "duration_seconds": 0.5,
+      "prompt_influence": 0.84,
+      "text": "Dry isolated hit confirmation one-shot. A narrow high-voltage lightning spear punches through heavy mechanical armor. Focused electrical rip, hard metal crack, overloaded servo glitch and a very short low-frequency punch. No launch, no travel, no general thunder, no music, no voice."
+    }
+  ]
+}

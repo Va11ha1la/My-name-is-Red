@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>特效工作台 · VFX Lab</title>
+<style>
+  :root { --ink:#141110; --paper:#f4f1ec; --red:#d8321e; --panel:#1a1614; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:#0d0b0a; color:#e8e2da;
+    font:13px/1.6 "PingFang SC","Microsoft YaHei",system-ui,sans-serif; overflow:hidden; }
+  #view { position:absolute; inset:0; }
+  canvas { display:block; width:100%; height:100%; }
+
+  #panel { position:absolute; top:0; right:0; width:290px; height:100%;
+    background:rgba(18,15,13,.92); border-left:1px solid #2e2823; padding:14px 16px;
+    overflow-y:auto; backdrop-filter:blur(6px); }
+  h1 { font-size:15px; margin:0 0 2px; letter-spacing:.06em; }
+  h1 small { display:block; font-size:11px; color:#8b8178; font-weight:400; letter-spacing:0; margin-top:3px; }
+  h2 { font-size:11px; color:#8b8178; margin:18px 0 7px; letter-spacing:.14em;
+    text-transform:uppercase; border-bottom:1px solid #2e2823; padding-bottom:5px; }
+
+  .row { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:7px; }
+  button { flex:1 1 auto; min-width:60px; background:#241f1b; color:#e8e2da;
+    border:1px solid #3a322c; border-radius:3px; padding:6px 9px; cursor:pointer;
+    font:inherit; font-size:12px; transition:.12s; }
+  button:hover { background:#332b25; border-color:#4d423a; }
+  button.on { background:var(--red); border-color:var(--red); color:#fff; }
+  button.wide { flex:1 1 100%; }
+
+  label.field { display:block; margin-bottom:9px; }
+  label.field span { display:flex; justify-content:space-between; color:#a89e94; font-size:11px; margin-bottom:3px; }
+  label.field b { color:#e8e2da; font-weight:600; font-variant-numeric:tabular-nums; }
+  input[type=range] { width:100%; accent-color:var(--red); }
+  input[type=checkbox] { accent-color:var(--red); margin-right:6px; }
+
+  #timeline { width:100%; margin:2px 0 10px; accent-color:var(--red); }
+  #tstat { display:flex; justify-content:space-between; color:#8b8178; font-size:11px; margin-bottom:8px; }
+
+  .hint { color:#7c736b; font-size:11px; line-height:1.7; margin-top:4px; }
+  .hint kbd { background:#241f1b; border:1px solid #3a322c; border-radius:2px;
+    padding:1px 5px; font-family:inherit; font-size:10px; }
+  #err { color:#ff8a70; font-size:11px; white-space:pre-wrap; margin-top:8px; }
+  #hud { position:absolute; left:14px; top:12px; color:#7c736b; font-size:11px;
+    line-height:1.8; pointer-events:none; text-shadow:0 1px 3px #000; }
+  #hud b { color:#e8e2da; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<div id="view"></div>
+<div id="hud"></div>
+
+<div id="panel">
+  <h1>特效工作台<small>VFX Lab — 独立端口，主游戏改动不影响这里</small></h1>
+
+  <h2>技能</h2>
+  <div class="row" id="skills"></div>
+
+  <h2>时间</h2>
+  <input type="range" id="timeline" min="0" max="1000" value="0">
+  <div id="tstat"><span>进度 <b id="tval">0%</b></span><span id="tphase">—</span></div>
+  <div class="row">
+    <button id="play">播放</button>
+    <button id="loop" class="on">循环</button>
+    <button id="replay">重放</button>
+  </div>
+  <label class="field">
+    <span>速度 <b id="rateval">1.00×</b></span>
+    <input type="range" id="rate" min="5" max="200" value="100">
+  </label>
+
+  <h2>视图</h2>
+  <div class="row">
+    <button id="npr" class="on">NPR</button>
+    <button id="shadow" class="on">阴影</button>
+    <button id="grid">网格</button>
+  </div>
+  <div class="row">
+    <button data-cam="side">侧视</button>
+    <button data-cam="front">正视</button>
+    <button data-cam="top">俯视</button>
+    <button data-cam="orbit" class="on">环绕</button>
+  </div>
+  <label class="field">
+    <span>镜头距离 <b id="distval">11.0</b></span>
+    <input type="range" id="dist" min="30" max="260" value="110">
+  </label>
+  <label class="field">
+    <span>施法距离 <b id="castval">8.0 m</b></span>
+    <input type="range" id="castdist" min="10" max="180" value="80">
+  </label>
+
+  <h2>灯光</h2>
+  <label class="field">
+    <span>主光 <b id="keyval">2.6</b></span>
+    <input type="range" id="key" min="0" max="600" value="260">
+  </label>
+  <label class="field">
+    <span>环境 <b id="ambval">1.1</b></span>
+    <input type="range" id="amb" min="0" max="400" value="110">
+  </label>
+
+  <h2>操作</h2>
+  <p class="hint">
+    左键拖 = 转视角<br>
+    滚轮 = 缩放<br>
+    <kbd>空格</kbd> 播放/暂停　<kbd>R</kbd> 重放<br>
+    <kbd>1</kbd>–<kbd>4</kbd> 切技能　<kbd>←→</kbd> 逐帧
+  </p>
+  <div id="err"></div>
+</div>
+
+<script type="module" src="/src/vfxlab.js"></script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+{
+  "name": "mecha-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "机甲动作游戏技术底座：真骨骼蒙皮 + 动作混合 + 第三人称控制",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "sfx:generate": "node scripts/generate-elevenlabs-sfx.mjs",
+    "motionbricks": "python tools/motionbricks_bridge/server.py",
+    "props": "node scripts/measure-props.mjs",
+    "stages": "node scripts/validate-stages.mjs",
+    "campaign": "node scripts/verify-campaign.mjs",
+    "outro": "node scripts/verify-ride-outro.mjs",
+    "cinema": "node scripts/verify-cinema.mjs",
+    "director": "node scripts/verify-director.mjs",
+    "spring": "node scripts/verify-springhead.mjs",
+    "shots": "node scripts/shoot-cinema.mjs",
+    "shots:spring": "node scripts/shoot-spring.mjs",
+    "shoot": "node scripts/shoot-stage.mjs",
+    "sway": "node scripts/verify-sway.mjs",
+    "hwprops": "node scripts/verify-highway-props.mjs",
+    "trail": "node scripts/verify-tiretrail.mjs",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "lab:vfx": "vite --host 127.0.0.1 --port 5180 --open /vfx-lab.html",
+    "lab:motion": "vite --host 127.0.0.1 --port 5181 --open /motion-lab.html"
+  },
+  "dependencies": {
+    "three": "^0.179.1"
+  },
+  "devDependencies": {
+    "playwright": "^1.62.1",
+    "vite": "^7.1.1"
+  }
+}

@@ -1,0 +1,31 @@
+tools/motionbricks_bridge/.venv/
+tools/motionbricks_bridge/__pycache__/
+
+# scripts/shoot-stage.mjs 的验收截图。
+# Chrome 的一次性 profile 在系统临时目录，不在工程里 ——
+# 放进工程会让 vite 的文件监视器撞上被锁的 GPU 缓存库（EBUSY）。
+shot-*.png
+
+# 美术参考图：131MB 的公开检索素材，仅作内部设计参考，不入库
+refs/
+
+# ── 以下是建 git 时补的 ──
+# 依赖和构建产物：可重现，不入库
+node_modules/
+dist/
+export/
+tmp/
+nul
+
+# 实拍截图：每次验证脚本都会重生成，105MB
+shots/
+
+# 模型：147MB 的 GLB。它们是**资产不是代码**，
+# 而且改动频��极低 —— 入库会让每次 clone 都拖 147MB。
+# 如果要版本化，应该走 Git LFS 或单独的资产仓库。
+public/models/
+backup/
+
+# 散在根目录的一次性验收截图
+shot-*.png
+*.bak-*
