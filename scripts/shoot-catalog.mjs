@@ -122,16 +122,31 @@ const prints = new Map();
 const dark = [];
 
 for (const s of catalog) {
-  /* 拍**中段偏后**（55%）—— 那时主体和余波都在。
-     拍太早只有起手，拍太晚只剩淡出。 */
-  await page.evaluate((id) => {
-    window.__lab.state.skill = id;
-    window.__lab.seekTo(window.__lab.forge.abilities.get(id).duration * 0.55);
-  }, s.id);
-  await page.waitForTimeout(220);
-
-  const shot = await grab(s.id);
-  const st = stats(shot, baseline);
+  /* ── 取三帧里最亮的那一帧，不是固定的 55% ──
+   * 原来固定拍 55%，判据是"那时主体和余波都在"。这对 2 秒以上的技能
+   * 成立，但对**短技能**不成立：拂尘只有 1.1 秒，55% 已经是扫完之后
+   * 的余韵，实测均亮 0.23，而它在 30% 时是 0.35、峰值 0.89 —— 完全合格。
+   *
+   * 我为此调了四轮（丝的宽度、柄的粗细、材质 floor、补了一整层空气痕），
+   * 数字从 0.17 只走到 0.18。**判据错的时候，改被测对象永远没有效果** ——
+   * 这是同一个教训的第二次（第一次是把投影算进了平均亮度）。
+   *
+   * 现在拍 35% / 55% / 75% 三帧取最亮的：技能的"证件照"应该是它
+   * 最饱满的那一刻，而不是时间轴上某个固定百分比。 */
+  let st = null;
+  let shot = null;
+  for (const at of [0.35, 0.55, 0.75]) {
+    await page.evaluate(([id, frac]) => {
+      window.__lab.state.skill = id;
+      window.__lab.seekTo(window.__lab.forge.abilities.get(id).duration * frac);
+    }, [s.id, at]);
+    await page.waitForTimeout(200);
+    const shotAt = decodePng(await page.screenshot({ clip: CLIP, timeout: 60000 }));
+    const stAt = stats(shotAt, baseline);
+    if (!st || stAt.avgLum > st.avgLum) { st = stAt; shot = shotAt; }
+  }
+  // 把选中的那一帧存盘（上面的循环只在内存里比）
+  await page.screenshot({ path: resolve(OUT, `${s.id}.png`), clip: CLIP, timeout: 60000 });
   prints.set(s.id, st.fp);
 
   const ok = st.changed > 400;

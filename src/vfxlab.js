@@ -21,6 +21,7 @@
 import * as THREE from "three";
 import { NprRenderer } from "./npr.js";
 import { ForgeCasting } from "./forge/index.js";
+import { ForgeLabPolish } from "./forge/lab-polish.js";
 
 const view = document.getElementById("view");
 const errEl = document.getElementById("err");
@@ -90,8 +91,9 @@ scene.add(ref);
 
 const npr = new NprRenderer(renderer, scene, camera);
 const forge = new ForgeCasting({ scene });
+const polish = new ForgeLabPolish({ scene, forge });
 
-/* 20 个技能的清单。从 forge.catalog 出，不从 casting/bridge/skills.js 读 ——
+/* 22 个技能的清单。从 forge.catalog 出，不从 casting/bridge/skills.js 读 ——
    那张表是**玩法**注册表（冷却、判定、面板绑定），预览���只关心"有哪些技能"。
    从那边读会把整条玩法链路拖进这个页面，编译一慢就失去了独立的意义。 */
 const CATALOG = forge.catalog;
@@ -149,8 +151,13 @@ function setCam(mode) {
 
 /* ── 播放状态 ────────────────────────────────────────────────────── */
 
+const requestedSkill = new URLSearchParams(location.search).get("skill");
+const initialSkill = CATALOG.some((item) => item.id === requestedSkill)
+  ? requestedSkill
+  : (CATALOG.find((item) => item.id === "pool")?.id ?? CATALOG[0].id);
+
 const state = {
-  skill: CATALOG[0].id,
+  skill: initialSkill,
   playing: true,
   loop: true,
   rate: 1,
@@ -170,6 +177,7 @@ const dirFor = (id) =>
 
 function cast() {
   forge.clear();
+  polish.reset();
   state.clock = 0;
   forge.cast(state.skill, origin, dirFor(state.skill), state.castDist);
   if (state.autoFrame) frameSkill();
@@ -209,6 +217,7 @@ function frameSkill() {
 /** 从零重新推进到指定秒数。拖时间轴时用 —— 效果的状态依赖累积更新。 */
 function seekTo(seconds) {
   forge.clear();
+  polish.reset();
   forge.cast(state.skill, origin, dirFor(state.skill), state.castDist);
   state.clock = 0;
   const step = 1 / 120;
@@ -216,6 +225,10 @@ function seekTo(seconds) {
   while (state.clock < seconds && guard++ < 4000) {
     state.clock += step;
     forge.update(step, { time: state.clock });
+    polish.update(step, {
+      time: state.clock,
+      ability: forge.abilities.get(state.skill),
+    });
     if (!forge.active.length) break;
   }
 }
@@ -225,9 +238,146 @@ const duration = () => forge.abilities.get(state.skill)?.duration ?? 1;
 /* ── 面板 ────────────────────────────────────────────────────────── */
 
 const skillsEl = document.getElementById("skills");
+const paramsEl = document.getElementById("params");
+const paramCountEl = document.getElementById("paramcount");
+const paramResetBtn = document.getElementById("param-reset");
+const paramCopyBtn = document.getElementById("param-copy");
+const polishBtn = document.getElementById("polish");
+const polishScopeEl = document.getElementById("polish-scope");
+const polishControls = [...document.querySelectorAll(".polish-control")];
+const PARAM_STORE = "mecha.vfx-lab.params.v1";
+
+const readParamStore = () => {
+  try { return JSON.parse(localStorage.getItem(PARAM_STORE) || "{}"); }
+  catch { return {}; }
+};
+const writeParamStore = (store) => {
+  try { localStorage.setItem(PARAM_STORE, JSON.stringify(store)); }
+  catch { /* 隐私模式禁用存储不该影响工作台 */ }
+};
+const restoreParams = (ability) => {
+  const saved = readParamStore()[ability.id];
+  if (saved) ability.setParams(saved);
+};
+const persistParams = (ability) => {
+  const store = readParamStore();
+  store[ability.id] = { ...ability.p };
+  writeParamStore(store);
+};
+const formatParam = (value, def) => {
+  const step = Math.abs(Number(def.step) || 1);
+  const decimals = step >= 1 ? 0 : Math.min(3, Math.max(1, Math.ceil(-Math.log10(step))));
+  return `${Number(value).toFixed(decimals)}${def.unit ? ` ${def.unit}` : ""}`;
+};
+
+/** 参数变化后跑一帧 dt=0：时间冻结，但姿态与 uniform 立即重算。 */
+function refreshParamFrame() {
+  if (forge.abilities.get(state.skill)?.isActive) {
+    forge.update(0, { time: state.clock });
+    polish.update(0, {
+      time: state.clock,
+      ability: forge.abilities.get(state.skill),
+    });
+  }
+}
+
+function updatePolishScope() {
+  const supported = polish.supports(state.skill);
+  polishScopeEl.textContent = supported ? polish.labelFor(state.skill) : "暂未覆盖";
+  polishScopeEl.classList.toggle("ready", supported);
+  for (const control of polishControls) control.disabled = !supported;
+  polishBtn.disabled = !supported;
+  polishBtn.classList.toggle("on", supported && polish.enabled);
+  polishBtn.textContent = polish.enabled ? "增强开启 · 点击看原版" : "原版 · 点击看增强";
+}
+
+const POLISH_UI = Object.freeze({
+  light: { input: "polish-light", output: "polish-light-val", suffix: "×" },
+  particles: { input: "polish-particles", output: "polish-particles-val", suffix: "×" },
+  texture: { input: "polish-texture", output: "polish-texture-val", suffix: "×" },
+  pulseRate: { input: "polish-pulse", output: "polish-pulse-val", suffix: " Hz" },
+});
+
+function syncPolishControls(id) {
+  const values = polish.valuesFor(id) ?? polish.defaultsFor(id);
+  if (!values) return;
+  for (const [key, ui] of Object.entries(POLISH_UI)) {
+    const value = Number(values[key]);
+    const input = document.getElementById(ui.input);
+    const output = document.getElementById(ui.output);
+    if (!Number.isFinite(value) || !input || !output) continue;
+    input.value = String(Math.round(value * 100));
+    output.textContent = `${value.toFixed(2)}${ui.suffix}`;
+  }
+}
+
+function renderParamPanel() {
+  const ability = forge.abilities.get(state.skill);
+  paramsEl.replaceChildren();
+  const entries = ability ? Object.entries(ability.paramSpec) : [];
+  paramCountEl.textContent = entries.length ? `${entries.length} 项` : "";
+  paramResetBtn.disabled = !entries.length;
+  paramCopyBtn.disabled = !entries.length;
+
+  if (!entries.length) {
+    const empty = document.createElement("div");
+    empty.className = "param-empty";
+    empty.textContent = "这个存量技能还没有暴露实时参数。";
+    paramsEl.appendChild(empty);
+    return;
+  }
+
+  const groups = new Map();
+  for (const [key, def] of entries) {
+    const name = def.group ?? "参数";
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push([key, def]);
+  }
+
+  for (const [groupName, fields] of groups) {
+    const group = document.createElement("section");
+    group.className = "param-group";
+    const title = document.createElement("h3");
+    title.textContent = groupName;
+    group.appendChild(title);
+
+    for (const [key, def] of fields) {
+      const label = document.createElement("label");
+      label.className = "field";
+      const caption = document.createElement("span");
+      const name = document.createElement("span");
+      const value = document.createElement("b");
+      name.textContent = def.label ?? key;
+      value.textContent = formatParam(ability.p[key], def);
+      caption.append(name, value);
+
+      const input = document.createElement("input");
+      input.type = "range";
+      input.min = String(def.min);
+      input.max = String(def.max);
+      input.step = String(def.step ?? 0.01);
+      input.value = String(ability.p[key]);
+      input.dataset.param = key;
+      input.oninput = () => {
+        ability.setParam(key, input.value);
+        value.textContent = formatParam(ability.p[key], def);
+        persistParams(ability);
+        refreshParamFrame();
+      };
+
+      label.append(caption, input);
+      group.appendChild(label);
+    }
+    paramsEl.appendChild(group);
+  }
+}
+
 for (const s of CATALOG) {
   const b = document.createElement("button");
-  b.textContent = s.label;
+  const label = polish.supports(s.id)
+    ? `${s.label} · ${s.id === "pool" ? "样例" : "增强"}`
+    : s.label;
+  b.textContent = s.paramCount ? `${label} (${s.paramCount})` : label;
   b.dataset.skill = s.id;
   b.title = `${s.id} · ${s.duration}s · ${s.aim?.shape ?? "?"}`;
   b.onclick = () => selectSkill(s.id);
@@ -235,10 +385,44 @@ for (const s of CATALOG) {
 }
 function selectSkill(id) {
   state.skill = id;
+  polish.select(id);
   for (const b of skillsEl.children) b.classList.toggle("on", b.dataset.skill === id);
+  restoreParams(forge.abilities.get(id));
+  renderParamPanel();
+  syncPolishControls(id);
+  updatePolishScope();
   cast();
 }
-selectSkill(CATALOG[0].id);
+selectSkill(initialSkill);
+
+paramResetBtn.onclick = () => {
+  const ability = forge.abilities.get(state.skill);
+  if (!ability?.paramCount) return;
+  ability.resetParams();
+  const store = readParamStore();
+  delete store[ability.id];
+  writeParamStore(store);
+  renderParamPanel();
+  refreshParamFrame();
+};
+
+paramCopyBtn.onclick = async () => {
+  const ability = forge.abilities.get(state.skill);
+  if (!ability?.paramCount) return;
+  const payload = JSON.stringify({ id: ability.id, params: ability.p }, null, 2);
+  try {
+    await navigator.clipboard.writeText(payload);
+    paramCopyBtn.textContent = "已复制";
+    setTimeout(() => { paramCopyBtn.textContent = "复制 JSON"; }, 900);
+  } catch (e) { fail(e); }
+};
+
+polishBtn.onclick = () => {
+  polish.setEnabled(!polish.enabled);
+  updatePolishScope();
+  // A/B 必须从同一帧重算，否则关掉增强后仍会看到刚才留下的粒子与地贴。
+  seekTo(state.clock);
+};
 
 const timeline = document.getElementById("timeline");
 const tval = document.getElementById("tval");
@@ -274,6 +458,21 @@ const bind = (id, valId, fmt, apply) => {
 };
 
 bind("rate", "rateval", (v) => `${(v / 100).toFixed(2)}×`, (v) => { state.rate = v / 100; });
+bind("polish-light", "polish-light-val", (v) => `${(v / 100).toFixed(2)}×`, (v) => {
+  polish.configure({ light: v / 100 });
+  refreshParamFrame();
+});
+bind("polish-particles", "polish-particles-val", (v) => `${(v / 100).toFixed(2)}×`, (v) => {
+  polish.configure({ particles: v / 100 });
+});
+bind("polish-texture", "polish-texture-val", (v) => `${(v / 100).toFixed(2)}×`, (v) => {
+  polish.configure({ texture: v / 100 });
+  refreshParamFrame();
+});
+bind("polish-pulse", "polish-pulse-val", (v) => `${(v / 100).toFixed(2)} Hz`, (v) => {
+  polish.configure({ pulseRate: v / 100 });
+  refreshParamFrame();
+});
 const distEl = document.getElementById("dist");
 const distVal = document.getElementById("distval");
 bind("dist", "distval", (v) => (v / 10).toFixed(1), (v) => { orbit.dist = v / 10; });
@@ -317,7 +516,9 @@ function resize() {
   camera.updateProjectionMatrix();
   renderer.setSize(w, h, false);
   npr.setSize(w, h);
-  forge.setViewport(w, h, renderer.getPixelRatio());
+  const pixelRatio = renderer.getPixelRatio();
+  forge.setViewport(w, h, pixelRatio);
+  polish.setViewport(w, h, pixelRatio);
 }
 addEventListener("resize", resize);
 resize();
@@ -332,6 +533,10 @@ function frame(now) {
     const dt = raw * state.rate;
     state.clock += dt;
     forge.update(dt, { time: state.clock });
+    polish.update(dt, {
+      time: state.clock,
+      ability: forge.abilities.get(state.skill),
+    });
     if (!forge.active.length) {
       if (state.loop) cast();
       else { state.playing = false; playBtn.classList.remove("on"); playBtn.textContent = "播放"; }
@@ -343,18 +548,23 @@ function frame(now) {
 
   const a = forge.abilities.get(state.skill);
   const u = a?.isActive ? a.u : 0;
-  if (state.playing) timeline.value = String(Math.round(u * 1000));
-  tval.textContent = `${Math.round(u * 100)}%`;
-  tphase.textContent = a?.isActive ? a.phase : "idle";
+  const rawU = a?.isActive ? (a.rawU ?? u) : 0;
+  const polishStats = polish.stats();
+  if (state.playing) timeline.value = String(Math.round(rawU * 1000));
+  tval.textContent = `${Math.round(rawU * 100)}%`;
+  tphase.textContent = a?.isActive ? `${a.phase} · 演出 ${Math.round(u * 100)}%` : "idle";
 
   hudEl.innerHTML =
     `<b>${state.skill}</b> · ${state.clock.toFixed(2)}s / ${duration().toFixed(2)}s<br>` +
     `场上 <b>${forge.active.length}</b> · 绘制 <b>${renderer.info.render.calls}</b> · ` +
-    `三角 <b>${renderer.info.render.triangles.toLocaleString()}</b>`;
+    `三角 <b>${renderer.info.render.triangles.toLocaleString()}</b><br>` +
+    `对齐层 <b>${polishStats.active ? "on" : "off"}</b> · 粒子 <b>${polishStats.liveParticles}</b> · ` +
+    `局部光 <b>${polishStats.lightIntensity.toFixed(1)}</b>`;
 
   npr.render(state.clock);
 }
 requestAnimationFrame(frame);
 
 // 调试出口：在控制台里可以直接摸内部对象
-window.__lab = { forge, scene, camera, renderer, npr, state, cast, seekTo };
+window.__lab = { forge, scene, camera, renderer, npr, state, cast, seekTo,
+  polish, renderParamPanel, refreshParamFrame };

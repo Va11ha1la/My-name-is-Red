@@ -3,7 +3,7 @@
  * 不在测试里抄一份公式 —— 抄一份就等于给自己发一张「两边一起错」的通行证。
  *
  * 「手感对不对」是主观的，但这套系统有几条客观底线：
- *   1. 单下轻击打不断满韧性的敌人（这正是这次要修的问题）
+ *   1. 单下轻击不直接打断，但最轻小怪两下就能破韧
  *   2. 连打够了一定能打断 —— 不能变成「永远打不断」
  *   3. 重招比轻招更快打断（否则玩家没有理由按重招）
  *   4. 打断后韧性回满，不会「刚起身又被秒破」
@@ -25,18 +25,18 @@ const check = (label, ok, detail) => {
    所以这里只取**它实际用到的两个字段**做代表招式。数值和 main.js 一致；
    真正的公式在 poise.js 里，这里只是喂参数。 */
 const MOVES = {
-  轻击: { shake: 0.25, hit: [0.35] },
-  疾横斩: { shake: 0.35, hit: [0.32] },
-  重击: { shake: 0.5, hit: [0.42] },
-  重下劈: { shake: 0.8, hit: [0.45] },
+  轻击: { shake: 0.35, hit: [0.45] },
+  疾横斩: { shake: 0.4, hit: [0.45] },
+  重击: { shake: 0.85, hit: [0.62] },
+  重下劈: { shake: 0.9, hit: [0.58] },
   四连刺: { shake: 0.4, hit: [0.2, 0.4, 0.6, 0.8] },
   蓄力爆发: { shake: 1, hit: [0.5] },
 };
 
 /* enemy.js 的档位。改那边要同步改这里 —— 但这是**故意**的：
    这几个数是这套系统的验收标准，让它们静默漂走比多维护一处更贵。 */
-const POISE_BASE = 34;
-const KIND_POISE = { terracotta: 0.75, stele: 1.1, guardian: 1.6 };
+const POISE_BASE = 24;
+const KIND_POISE = { terracotta: 0.65, stele: 0.9, guardian: 1.15 };
 const PLAYER_POISE = 96;
 
 console.log("招式韧性伤害（从 COMBAT 的 shake 推导，不新增字段）\n");
@@ -66,8 +66,8 @@ console.log("");
     `甲士俑韧性 ${enemy.max.toFixed(0)}，一下扣 ${light.dmg.toFixed(1)} → 剩 ${enemy.value.toFixed(1)}`
   );
   check(
-    "轻击要 3 下以上才打断（不能一碰就断）",
-    light.light >= 3,
+    "最轻小怪两下轻击破韧（韧性不再过高）",
+    light.light === 2,
     `实际 ${light.light} 下`
   );
 }
@@ -85,7 +85,7 @@ console.log("");
   }
   check(
     "连续轻击最终能打断最硬的敌人（不是无敌）",
-    broke && n <= 10,
+    broke && n <= 4,
     `镇墓将扛了 ${n} 下轻击`
   );
 }
@@ -133,7 +133,7 @@ console.log("");
   const player = new Poise(PLAYER_POISE);
   check(
     "玩家韧性远高于敌人基准",
-    PLAYER_POISE >= POISE_BASE * 2.5,
+    PLAYER_POISE >= POISE_BASE * 3.5,
     `玩家 ${PLAYER_POISE} / 敌人基准 ${POISE_BASE}（${(PLAYER_POISE / POISE_BASE).toFixed(1)}×）`
   );
   check("杂兵单下打不断玩家的招式", !player.hit(poiseHit), `一拳扣 ${poiseHit.toFixed(1)}`);

@@ -11,7 +11,7 @@
  * 曲线取累计值的**差**、乘 modelScale、按 yaw 旋到世界系。
  *
  * 用法: node scripts/simulate-move.mjs            # 全部位移招式
- *       node scripts/simulate-move.mjs m_dash 1.6 # 指定 clip 与 timeScale
+ *       node scripts/simulate-move.mjs m_dash 0.8 # 指定 clip 与 timeScale
  */
 
 import { resolve } from "node:path";
@@ -29,14 +29,14 @@ const MODEL_YAW_OFFSET = -Math.PI / 2;
 
 // 和 src/main.js 的 COMBAT 保持一致；改了那边记得同步
 const MOVES = [
-  { clip: "m_dash", timeScale: 1.6 },
+  { clip: "m_dash", timeScale: 0.8, motionScale: 1.2 },
   { clip: "m_leap", timeScale: 1.7, air: true },
-  { clip: "m_roll", timeScale: 1.7 },
+  { clip: "m_roll", timeScale: 1.25, motionScale: 1.25, smoothRoot: true },
   { clip: "m_back", timeScale: 1.5 },
   { clip: "m_triple", timeScale: 1.5 },
   { clip: "m_kick", timeScale: 1.4 },
   { clip: "m_lunge", timeScale: 1.9 },
-  { clip: "m_sideflip", timeScale: 1.55 },
+  { clip: "m_sideflip", timeScale: 1.0, rootOverride: { lateral: 5.2 } },
   { clip: "m_flurry", timeScale: 1.8 },
 ];
 // 修正前的参数（含 motionScale 打折），供 --old 复现当时的手感
@@ -75,9 +75,11 @@ const GROUND_Y = Math.min(restFk.get("L_ToeBase").position.y, restFk.get("R_ToeB
 const CONTACT = 0.03;
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+const presets = OLD ? MOVES_OLD : MOVES;
 const list = args.length
-  ? [{ clip: args[0], timeScale: Number(args[1] ?? 1) }]
-  : OLD ? MOVES_OLD : MOVES;
+  ? [{ ...(presets.find((move) => move.clip === args[0]) ?? {}),
+      clip: args[0], timeScale: Number(args[1] ?? presets.find((move) => move.clip === args[0])?.timeScale ?? 1) }]
+  : presets;
 if (OLD) console.log("【修正前】用 .bak-preFix 备份 + 当时的 timeScale/motionScale");
 
 console.log(`模型原始高 ${rawHeight.toFixed(3)} → modelScale ×${modelScale.toFixed(3)}  地面基准 ${GROUND_Y.toFixed(4)}\n`);
@@ -131,14 +133,23 @@ for (const move of list) {
     // ── stepRootMotion ──
     const target = Math.min(total, Math.floor((clipTime / clipDuration) * total));
     if (target > motionIndex) {
-      const a = curve.samples[motionIndex];
+      const previousIndex = motionIndex;
+      const a = curve.samples[previousIndex];
       const b = curve.samples[target];
       motionIndex = target;
       const sin = Math.sin(yaw);
       const cos = Math.cos(yaw);
       const k = move.motionScale ?? 1;
-      const dF = (b.forward - a.forward) * k;
-      const dL = (b.lateral - a.lateral) * k;
+      let dF = (b.forward - a.forward) * k;
+      let dL = (b.lateral - a.lateral) * k;
+      if (move.rootOverride) {
+        const fromP = previousIndex / total;
+        const toP = target / total;
+        const fromEase = fromP * fromP * (3 - 2 * fromP);
+        const toEase = toP * toP * (3 - 2 * toP);
+        dF = ((move.rootOverride.forward ?? 0) / modelScale) * (toEase - fromEase) * k;
+        dL = ((move.rootOverride.lateral ?? 0) / modelScale) * (toEase - fromEase) * k;
+      }
       const before = position.clone();
       position.x += (dF * sin - dL * cos) * modelScale;
       position.z += (dF * cos + dL * sin) * modelScale;

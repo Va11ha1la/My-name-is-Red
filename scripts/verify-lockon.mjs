@@ -75,11 +75,28 @@ const SNAPSHOT = `JSON.stringify((() => {
   }
   return {
     levelId: c.level?.id ?? null, freeRoam: c.freeRoam,
+    /* ── 加载画面揭幕了没有 ──
+     * **不等它就采样，量到的是一个还没开始跑的世界**。实测：截图拍到的是
+     * 「准备战斗特效…」那张黑屏，而那一帧 Boss 已经在场、锁定也已经打开，
+     * 所以所有断言都"通过"了 —— 一份 20/20 的假报告。
+     * 加载期间主循环虽然在跑，但预热会占满帧、自动走位几乎推不动，
+     * 位置跨度自然接近 0。 */
+    loaded: !document.getElementById("loading") ||
+      document.getElementById("loading").classList.contains("done"),
     hasBoss: Boolean(boss), bossAlive: Boolean(boss?.alive),
     bossHeight: boss?.spec?.height ?? null,
     locked: Boolean(d.camera?.locked),
     auto: Boolean(d.autopilot?.enabled),
     manual: Boolean(d.autopilot?.manual),
+    /* 这一帧镜头归谁管。**判据必须区分** ——
+       分镜（入场 lowAngle / 击杀 arc / 贴脸 brush）期间镜头本来就在别处，
+       那是它的职责，拿「有没有对着 Boss」去要求它是个错的判据。
+       实测：不区分的话入场分镜那几帧会把峰值顶到 79.5°，而均值只有 7.1°。 */
+    cinema: Boolean(d.director?.ownsCamera),
+    /* Boss 在干什么。**判据要区分** —— 冲锋（charge）会把它推过玩家身边，
+       那一下镜头跟着甩是**对的**（锁定的是位置，不是"永远在正前方"）。
+       拿静止对峙的标准去要求冲锋帧，量到的是攻击动作不是锁定质量。 */
+    bossState: boss?.state ?? null,
     inFrame, angle: angle == null ? null : +angle.toFixed(1),
     dist: dist == null ? null : +dist.toFixed(2),
     px: +ch.position.x.toFixed(2), pz: +ch.position.z.toFixed(2),
@@ -155,11 +172,20 @@ try {
 
   /* ── 一、Boss 关：锁定 + 自动走位自动开 ── */
   console.log(`\n[Boss 关] ${BASE}/?level=b2`);
-  await send("Page.navigate", { url: `${BASE}/?level=b2` });
+  await send("Page.navigate", { url: `${BASE}/?level=b2&nowarm=1&god=1` });
   await sleep(2000);
   let snap = await waitFor((s) => s.levelId === "b2", 90000, "b2 装载");
   snap = await waitFor((s) => s.hasBoss, 180000, "Boss 入场");
   check("Boss 入场", snap.hasBoss === true);
+
+  /* ── 必须等揭幕 ──
+   * 上一版漏了这一步，量到的是加载画面背后那个还没开始跑的世界：
+   * Boss 在场、锁定已开，所有断言都"通过"，而截图是一张
+   * 「准备战斗特效…」的黑屏。加载期间预热占满帧，自动走位推不动，
+   * 位置跨度自然接近 0 —— 一份 20/20 的假报告。 */
+  snap = await waitFor((s) => s.loaded, 240000, "加载画面揭幕");
+  check("加载画面已揭幕（后面的采样才作数）", snap.loaded === true);
+  await sleep(2000);   // 揭幕后让主循环跑顺一拍再开始采样
   check("Boss 放大了（≥4.2m）", snap.bossHeight >= 4.2, `${snap.bossHeight}m`);
 
   snap = await waitFor((s) => s.locked, 30000, "锁定开启");
@@ -178,12 +204,27 @@ try {
   }
   check("采到足够样本", samples.length >= 20, `${samples.length} 个`);
 
-  const framed = samples.filter((s) => s.inFrame).length;
-  const frameRate = framed / Math.max(1, samples.length);
-  check("镜头始终把 Boss 保持在画面里（≥90%）", frameRate >= 0.9,
-    `${(frameRate * 100).toFixed(0)}%（${framed}/${samples.length}）`);
+  /* ── 只对**跟随帧**下判据 ──
+   * 分镜期间镜头本来就该在别处（入场仰拍、击杀环绕、贴脸擦身），
+   * 那是分镜的职责，不是锁定失灵。混在一起量的结果：峰值 79.5°、
+   * 均值 7.1° —— 一个被个别帧带偏的假失败。
+   * 分镜自己的构图由 verify-cinema 保证，两边各管各的。 */
+  /* 只留**跟随 + 未交战**的帧。两类帧被排除，各有理由：
+       cinema  分镜接管期间镜头本来就在别处（见上）
+       strike  冲锋/挥出会把 Boss 推过玩家身边，镜头跟着甩是对的 */
+  const busy = new Set(["strike", "recover"]);
+  const follow = samples.filter((s) => !s.cinema && !busy.has(s.bossState));
+  const cine = samples.filter((s) => s.cinema).length;
+  const acting = samples.length - follow.length - cine;
+  check("采到足够的跟随帧", follow.length >= 8,
+    `${follow.length} 跟随 + ${cine} 分镜 + ${acting} 出招`);
 
-  const angles = samples.map((s) => s.angle).filter((a) => a != null);
+  const framed = follow.filter((s) => s.inFrame).length;
+  const frameRate = framed / Math.max(1, follow.length);
+  check("镜头始终把 Boss 保持在画面里（≥90%）", frameRate >= 0.9,
+    `${(frameRate * 100).toFixed(0)}%（${framed}/${follow.length}）`);
+
+  const angles = follow.map((s) => s.angle).filter((a) => a != null);
   const maxAngle = Math.max(...angles);
   const avgAngle = angles.reduce((a, b) => a + b, 0) / angles.length;
   /* 锁定时镜头朝向和「镜头→Boss」的夹角应当一直很小。
@@ -191,48 +232,68 @@ try {
   check("镜头朝向始终对着 Boss（峰值 ≤40°）", maxAngle <= 40,
     `峰值 ${maxAngle.toFixed(1)}° 均值 ${avgAngle.toFixed(1)}°`);
 
+  /* 分镜结束后镜头要能**交还**给锁定跟随。
+     交不回来的话表现是"放完演出镜头就飘了"，而那一帧看起来和卡顿一样。 */
+  if (cine > 0) {
+    const lastCine = samples.map((s) => s.cinema).lastIndexOf(true);
+    const after = samples.slice(lastCine + 1).filter((s) => !s.cinema);
+    check("分镜结束后镜头交还给锁定", after.length === 0 || after.every((s) => s.angle <= 40),
+      after.length ? `之后 ${after.length} 帧峰值 ${Math.max(...after.map((s) => s.angle)).toFixed(1)}°` : "本轮无分镜收尾");
+  }
+
   /* ── 三、自动走位真的在跑 ──
      零输入时角色仍在移动，而且位置在变（不是原地抖）。 */
   const moved = samples.filter((s) => s.speed > 0.3).length;
   check("零输入时角色仍在移动（自动走位）", moved / samples.length >= 0.5,
     `${moved}/${samples.length} 帧在动`);
-  const xs = samples.map((s) => s.px), zs = samples.map((s) => s.pz);
-  const span = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs));
-  check("走位有真实位移（不是原地抖）", span > 2, `跨度 ${span.toFixed(2)}m`);
+  /* ── 累计路程而不是包围盒跨度 ──
+   * 跨度量的是"跑得多散"，而环绕是**绕圈**：绕满一圈跨度回到 0，
+   * 但角色一刻没停。实测同一份代码跨度在 1.9~4.4m 之间跳，
+   * 完全取决于采样那 15 秒撞上环绕的哪一段 —— 一个测不稳的判据
+   * 比没有判据更糟，它会让人去"修"没坏的东西。
+   *
+   * 累计路程是单调的。当前零输入使用疾跑档持续环绕；给 4m 的宽松下限，
+   * 留出被击退、突进镜头和分镜冻结的余量。 */
+  let path = 0;
+  for (let i = 1; i < samples.length; i += 1) {
+    path += Math.hypot(samples[i].px - samples[i - 1].px, samples[i].pz - samples[i - 1].pz);
+  }
+  check("走位有真实位移（不是原地抖）", path > 4, `累计路程 ${path.toFixed(2)}m`);
   check("零输入时不算玩家介入", samples.every((s) => !s.manual));
 
-  /* ── 四、维持交战距离 ── */
-  const dists = samples.map((s) => s.dist).filter((d) => d != null);
+  /* ── 四、维持远距跑射区 ──
+     同样只看跟随帧：冲锋贴身阶段由上面的 busy 过滤掉；常态应给 Boss
+     留下跨场突进空间，而不是重新贴回普通攻击的起手圈。 */
+  const dists = follow.map((s) => s.dist).filter((d) => d != null);
   const avgDist = dists.reduce((a, b) => a + b, 0) / dists.length;
   const minDist = Math.min(...dists);
   const maxDist = Math.max(...dists);
-  /* ── 判据按 Boss 自己的起手距离比，不拿常量量 ──
-   * 第一版写死「均值 3~8m」，Boss 放大之后这个区间就过期了。
-   * 真正要验的是「玩家有没有站在 Boss 打得到的地方」——
-   * 那是一个相对关系，分母是 engageRange。 */
+  /* ── 判据按 Boss 自己的起手距离比，不拿单一场景的常量量 ── */
   const engage = samples[0]?.engage ?? 0;
   const ideal = samples[0]?.ideal ?? 0;
   check("autopilot 读到了 Boss 的起手距离", engage > 0 && ideal > 0,
     `起手 ${engage}m → 理想 ${ideal}m`);
   const ratio = avgDist / (engage || 1);
-  /* 站在起手距离的 0.6~1.15 倍：进得去它的攻击范围（否则永远打不起来），
-     又不至于贴进碰撞体。理想值是 0.82（IDEAL_RATIO）。 */
-  check("维持在 Boss 的攻击距离内（0.6~1.15 倍）", ratio >= 0.6 && ratio <= 1.15,
+  /* 常态在起手距离约 2.6 倍处跑射；Boss 靠 charge 主动压缩距离。 */
+  check("维持在 Boss 的远距跑射区（2.0~3.1 倍）", ratio >= 2.0 && ratio <= 3.1,
     `均值 ${avgDist.toFixed(2)}m = 起手距离的 ${ratio.toFixed(2)} 倍` +
     `（${minDist.toFixed(1)}~${maxDist.toFixed(1)}）`);
   /* 不该贴脸站进 Boss 的碰撞体里（BODY_RADIUS 1.75）。 */
   check("不贴脸（最近 ≥1.75m）", minDist >= 1.75, `最近 ${minDist.toFixed(2)}m`);
-  check("不脱战（最远 ≤ 起手距离 ×1.6）", maxDist <= engage * 1.6,
-    `最远 ${maxDist.toFixed(2)}m / 上限 ${(engage * 1.6).toFixed(1)}m`);
+  check("没有跑出跨场突进上限（最远 ≤ 起手距离 ×3.2）", maxDist <= engage * 3.2,
+    `最远 ${maxDist.toFixed(2)}m / 上限 ${(engage * 3.2).toFixed(1)}m`);
   await shoot("2-orbit");
 
-  /* ── 五、放大后判定距离跟着长 ── */
-  const ranges = await evaluate(`(() => {
-    const b = window.__dbg?.boss;
-    if (!b) return null;
-    return { attack: b.constructor.name, h: b.spec?.height };
-  })()`);
-  check("Boss 高度来自图鉴", ranges?.h >= 4.2, JSON.stringify(ranges));
+  /* ── 五、放大后判定距离跟着长 ──
+   * 从**采样里**读，不现场问一次。玩家默认不再无敌（见 campaign.js），
+   * 15 秒站桩挨打足够让这一局结束 —— 那时现场问会拿到 null，
+   * 判据报"高度不对"，而真正的原因是玩家已经死了、Boss 已经卸载。
+   * 采样期间它是活的，那份数据才是这一条要验的东西。 */
+  const heights = samples.map((s) => s.bossHeight).filter((h) => h != null);
+  const h = heights[0];
+  check("Boss 高度来自图鉴", h >= 4.2, `${h}m（${heights.length} 帧一致）`);
+  check("采样期间高度不变", heights.every((v) => v === h),
+    "变了说明读的不是图鉴而是某个运行时算出来的量");
 
   /* ── 六、Boss 死后解锁 ── */
   console.log("\n[击杀后]");
@@ -258,7 +319,7 @@ try {
 
   /* ── 七、自由模式不锁 ── */
   console.log(`\n[自由模式] ${BASE}/?scene=belfry`);
-  await send("Page.navigate", { url: `${BASE}/?scene=belfry` });
+  await send("Page.navigate", { url: `${BASE}/?scene=belfry&nowarm=1` });
   await sleep(2000);
   snap = await waitFor((s) => s.freeRoam, 90000, "自由模式装载");
   snap = await waitFor((s) => s.hasBoss, 180000, "自由模式 Boss");

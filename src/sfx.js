@@ -22,9 +22,82 @@ const CUES = Object.freeze({
   "stormLance.travel":    { file: "storm-lance-travel.mp3",  synth: "electric",duration: 1.50, loop: true },
   "stormLance.impact":    { file: "storm-lance-impact.mp3",  synth: "land",    duration: 0.75 },
   "stormLance.hit":       { file: "storm-lance-hit.mp3",     synth: "impact",  duration: 0.50 },
+  "melee.swing":          { file: "melee-swing.mp3",          synth: "whoosh",  duration: 0.38 },
+  "melee.hit":            { file: "melee-hit.mp3",            synth: "impact",  duration: 0.42 },
+  "melee.heavy":          { file: "melee-heavy.mp3",          synth: "land",    duration: 0.70 },
+  "melee.flurry":         { file: "melee-flurry.mp3",         synth: "whoosh",  duration: 0.28 },
+  "guard.parry":          { file: "guard-parry.mp3",          synth: "impact",  duration: 0.40 },
+  "move.land":            { file: "move-land.mp3",            synth: "land",    duration: 0.42 },
+  "move.slide":           { file: "move-slide.mp3",           synth: "whoosh",  duration: 0.55 },
+  "weapon.draw":          { file: "weapon-draw.mp3",          synth: "servo",   duration: 0.48 },
+  "weapon.sheath":        { file: "weapon-sheath.mp3",        synth: "servo",   duration: 0.42 },
+  "spell.cast":           { file: "spell-cast.mp3",           synth: "whoosh",  duration: 0.46 },
+  "spell.ward":           { file: "spell-ward.mp3",           synth: "charge",  duration: 0.70 },
+  "burst.release":        { file: "burst-release.mp3",        synth: "land",    duration: 0.86 },
+  "skill.stone":          { file: "skill-stone.mp3",          synth: "land",    duration: 1.10 },
+  "skill.wood":           { file: "skill-wood.mp3",           synth: "whoosh",  duration: 0.90 },
+  "skill.water":          { file: "skill-water.mp3",          synth: "whoosh",  duration: 0.95 },
+  "skill.ice":            { file: "skill-ice.mp3",            synth: "land",    duration: 0.80 },
+  "skill.fire":           { file: "skill-fire.mp3",           synth: "whoosh",  duration: 0.88 },
+  "skill.metal":          { file: "skill-metal.mp3",          synth: "impact",  duration: 0.78 },
+  "skill.paper":          { file: "skill-paper.mp3",          synth: "whoosh",  duration: 0.70 },
+  "skill.weight":         { file: "skill-weight.mp3",         synth: "land",    duration: 0.78 },
+  "skill.air":            { file: "skill-air.mp3",            synth: "whoosh",  duration: 0.52 },
+  "skill.mist":           { file: "skill-mist.mp3",           synth: "whoosh",  duration: 1.05 },
+  "light1.swing":         { file: "light1-swing.mp3",         synth: "whoosh",  duration: 0.36 },
+  "light2.swing":         { file: "light2-swing.mp3",         synth: "whoosh",  duration: 0.38 },
+  "heavy.swing":          { file: "heavy-swing.mp3",          synth: "whoosh",  duration: 0.48 },
+  "heavy.hit":            { file: "heavy-hit.mp3",            synth: "land",    duration: 0.68 },
+  "chop.swing":           { file: "chop-swing.mp3",           synth: "whoosh",  duration: 0.42 },
+  "chop.hit":             { file: "chop-hit.mp3",             synth: "land",    duration: 0.62 },
+  "lunge.thrust":         { file: "lunge-thrust.mp3",         synth: "whoosh",  duration: 0.40 },
+  "spin.swing":           { file: "spin-swing.mp3",           synth: "whoosh",  duration: 0.44 },
+  "launch.swing":         { file: "launch-swing.mp3",         synth: "whoosh",  duration: 0.46 },
+  "burst.charge":         { file: "burst-charge.mp3",         synth: "charge",  duration: 0.86 },
 });
 
 const assetUrl = (file) => `/audio/sfx/${file}`;
+
+const SKILL_CUE = Object.freeze({
+  ice: "skill.ice",
+  thunder: "stormLance.release",
+  meteor: "skill.weight",
+  beam: "skill.air",
+  snare: "skill.metal",
+  glacier: "skill.ice",
+  fire: "skill.fire",
+  water: "skill.water",
+  earth: "skill.stone",
+  wind: "skill.air",
+  grove: "skill.stone",
+  thorn: "skill.wood",
+  arc: "skill.air",
+  pool: "skill.air",
+  molten: "skill.fire",
+  lumen: "skill.air",
+  tide: "skill.water",
+  fang: "skill.stone",
+  prison: "skill.water",
+  blight: "skill.wood",
+  well: "skill.weight",
+  star: "skill.weight",
+  orbit: "skill.metal",
+  chain: "skill.metal",
+  bloom: "skill.ice",
+  wood: "skill.wood",
+  blade: "melee.swing",
+  veil: "skill.mist",
+  coat: "skill.metal",
+  shout: "skill.paper",
+  slab: "skill.weight",
+  surge: "skill.ice",
+  sweep: "skill.air",
+  chime: "skill.metal",
+  cinder: "skill.fire",
+  canopy: "skill.wood",
+  talis: "skill.paper",
+  torrent: "skill.water",
+});
 
 export class SfxDirector {
   constructor({ debug = false } = {}) {
@@ -52,6 +125,27 @@ export class SfxDirector {
   unlock() {
     const context = this.#ensureContext();
     if (context?.state === "suspended") context.resume().catch(() => {});
+    /* 预加载可能没在加载页做完（46 个 mp3 的 fetch+decode 在低端机上
+       要好几秒，而加载页等的是模型）。第一次点击手势时把还没进缓冲的
+       cue 全部补拉一遍 —— 不然首轮战斗全在播 synth 兜底，听着像被吞了。 */
+    this.#retryMissing();
+  }
+
+  /** 补拉：把所有没就绪的 cue 重新发起加载（失败的不再永久进 missing，
+      下一轮手势还能再试）。prime() 里已就绪的返回已有 buffer，不重复拉。 */
+  #retryMissing() {
+    for (const name of Object.keys(CUES)) {
+      if (!this.buffers.has(name)) this.#load(name);
+    }
+  }
+
+  /**
+   * 把已经建好的 AudioContext 交给 BGM / Conductor。
+   * **全页只能有一个时钟** —— 两个 AudioContext 的 currentTime 对不齐，
+   * 音游判定和循环垫乐会各走各的。
+   */
+  audioContext() {
+    return this.#ensureContext();
   }
 
   /**
@@ -96,7 +190,7 @@ export class SfxDirector {
     compressor.release.value = 0.16;
 
     const master = context.createGain();
-    master.gain.value = 0.72;
+    master.gain.value = 0.85;
     master.connect(compressor).connect(context.destination);
 
     this.context = context;
@@ -105,8 +199,7 @@ export class SfxDirector {
   }
 
   async #load(cueName) {
-    if (this.buffers.has(cueName) || this.missing.has(cueName)) return this.buffers.get(cueName) ?? null;
-    if (this.loading.has(cueName)) return this.loading.get(cueName);
+    if (this.buffers.has(cueName) || this.loading.has(cueName)) return this.buffers.get(cueName) ?? null;
     const cue = CUES[cueName];
     if (!cue) return null;
 
@@ -120,9 +213,12 @@ export class SfxDirector {
       .then((bytes) => context.decodeAudioData(bytes))
       .then((buffer) => {
         this.buffers.set(cueName, buffer);
+        this.missing.delete(cueName);
         return buffer;
       })
       .catch(() => {
+        /* 不再永久标记 missing：网络/解码偶发失败时，下一次 unlock
+           会再补拉。永久 missing 会让这个 cue 永远播合成兜底。 */
         this.missing.add(cueName);
         return null;
       })
@@ -151,12 +247,29 @@ export class SfxDirector {
 
   playHit(moveName, { hits = 0, kills = 0 } = {}) {
     if (!moveName || hits <= 0) return;
-    const cue = `${moveName}.hit`;
-    if (!this.has(cue)) return;
+    const cue = this.has(`${moveName}.hit`) ? `${moveName}.hit` : (moveName === "melee" ? "melee.hit" : null);
+    if (!cue || !this.has(cue)) return;
     this.play(cue, {
       gain: Math.min(1.25, 0.82 + hits * 0.08 + (kills > 0 ? 0.18 : 0)),
       rate: 1 + (Math.random() - 0.5) * 0.045,
     });
+  }
+
+  playSkillRelease(skillId, { gain = 1, rate = 1 } = {}) {
+    const cue = SKILL_CUE[skillId];
+    if (!cue) return null;
+    return this.play(cue, { gain, rate });
+  }
+
+  playSkillHit(skillId, { hits = 0, kills = 0, castId = null } = {}) {
+    if (hits <= 0) return;
+    const cue = skillId === "thunder" ? "stormLance.hit" : "melee.hit";
+    const options = {
+      gain: Math.min(1.22, 0.78 + hits * 0.07 + (kills > 0 ? 0.16 : 0)),
+      rate: 1 + (Math.random() - 0.5) * 0.04,
+    };
+    if (castId) this.playHitOnce(castId, cue, options);
+    else this.play(cue, options);
   }
 
   playHitOnce(castId, cueName, options = {}) {
@@ -395,4 +508,4 @@ export class SfxDirector {
   }
 }
 
-export { CUES };
+export { CUES, SKILL_CUE };

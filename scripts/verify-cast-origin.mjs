@@ -1,17 +1,18 @@
 /**
- * 回归：移动中施法，技能起点必须跟着角色，落点必须不动。
+ * 回归：移动中确认施法后必须立刻锁足，技能起点和落点都不能漂移。
  *
  * ── 这个 bug 为什么一直没被发现 ──
  * 站着不动施法时偏移是**精确的 0**。所有站桩测试都通不过这一条，
  * 因为根本没有可测的量。它只在「确认 → 出手」那 0.4 秒里玩家在移动时出现，
  * 实测偏移 0.89~2.44 m —— 屏幕上就是技能从背后飘出来。
  *
- * 所以这个脚本的核心是**必须按着 W 跑**。少了这一条，它会变成一个
- * 永远通过、永远发现不了问题的脚本，比没有更糟。
+ * 所以这个脚本会先按着 W 跑，再确认施法。确认前移动必须有效，确认后
+ * 角色应立即刹停；否则技能根节点与圈选落点很容易在动作期间分叉。
  *
  * 判据两条，缺一不可：
- *   1. 起点跟人  ability.origin 到**出手时**角色位置 < 0.35 m
- *   2. 落点不动  ability 落点到确认时锁定的落点 < 0.5 m
+ *   1. 确认后锁足  角色从确认到出手移动 < 0.15 m
+ *   2. 起点跟人    ability.origin 到**出手时**角色位置 < 0.35 m
+ *   3. 落点不动    ability 落点到确认时锁定的落点 < 0.5 m
  *
  * 只测第 1 条的话，"出手时重新瞄一遍"也能通过 —— 但那会无视玩家瞄的点，
  * 是另一个更隐蔽的 bug。两条一起测才锁得住正确行为。
@@ -89,7 +90,7 @@ const SKILLS = [
 ];
 
 for (const skill of SKILLS) {
-  console.log(`── ${skill.label}（跑动中施法）──`);
+  console.log(`── ${skill.label}（跑动确认后锁足）──`);
   const armed = await armByLabel(skill.label);
   if (armed !== "ok") { check(`${skill.label} 可武装`, false, armed); continue; }
 
@@ -126,9 +127,7 @@ for (const skill of SKILLS) {
   console.log(`   确认→出手 角色移动 ${moved.toFixed(2)} m`);
   check(`${skill.label} 起点跟着角色`, originGap < 0.35, `差 ${originGap.toFixed(3)} m`);
   check(`${skill.label} 落点没有跑掉`, impactGap < 0.5, `差 ${impactGap.toFixed(3)} m`);
-  /* 移动量本身也要检查：如果角色其实没动，上面两条是白过的。
-     这条防的是"测试环境里 W 没生效"这种沉默失效。 */
-  check(`${skill.label} 确实在移动中施法`, moved > 0.4, `移动 ${moved.toFixed(2)} m`);
+  check(`${skill.label} 确认后立即锁足`, moved < 0.15, `移动 ${moved.toFixed(2)} m`);
   console.log("");
 
   for (let i = 0; i < 60; i += 1) {
@@ -144,4 +143,4 @@ if (failures) {
   console.log(`\n✗ ${failures} 项未通过`);
   process.exit(1);
 }
-console.log("\n✓ 施法起点跟随验证通过");
+console.log("\n✓ 施法锁足、起点与落点验证通过");

@@ -82,7 +82,7 @@ export const lumenSpear = {
  * ══════════════════════════════════════════════════════════════════════ */
 export const tideRoar = {
   id: "tide", label: "潮啸", duration: 2.0, palette: "water",
-  aim: { shape: "line", range: 10 },
+  aim: { shape: "line", range: 20 },
 
   build(a) {
     /* 浪体：用 strand 的螺旋模式做**卷曲**的浪头 ——
@@ -111,7 +111,7 @@ export const tideRoar = {
        0→0.55 推进，0.55→1 塌落。 */
     const push = seg(t, 0, 0.55);
     const fall = seg(t, 0.55, 1);
-    const z = push * a.length * 0.9;
+    const z = push * a.length * 0.52;
 
     a.crestMesh.position.set(0, 0.6 + (1 - fall) * 0.9, z);
     a.crest.uniforms.u.value = push;
@@ -126,7 +126,7 @@ export const tideRoar = {
     a.wet.uniforms.u.value = seg(t, 0.4, 1);
   },
 
-  focus(a, t) { return seg(t, 0, 0.55) * a.length * 0.9; },
+  focus(a, t) { return seg(t, 0, 0.55) * a.length * 0.52; },
 };
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -137,7 +137,7 @@ export const tideRoar = {
  * ══════════════════════════════════════════════════════════════════════ */
 export const boneFangs = {
   id: "fang", label: "骨牙", duration: 1.6, palette: "bone",
-  aim: { shape: "zone", range: 12, radius: 2.6 },
+  aim: { shape: "zone", range: 20, radius: 2.6 },
 
   build(a) {
     /* 牙：细、尖、有弧度。直的读成栅栏。
@@ -206,7 +206,7 @@ export const boneFangs = {
  * ══════════════════════════════════════════════════════════════════════ */
 export const waterPrison = {
   id: "prison", label: "水牢", duration: 3.0, palette: "water",
-  aim: { shape: "zone", range: 12, radius: 1.6 },
+  aim: { shape: "zone", range: 20, radius: 1.6 },
 
   build(a) {
     // 水壳：半透 —— 看不见里面的人就不知道困住了谁

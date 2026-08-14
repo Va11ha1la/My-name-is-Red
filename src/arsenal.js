@@ -29,9 +29,10 @@
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { setFxLayer } from "./fxlayers.js";
 
 /** 目标长度（米）。角色 1.8m，武器按这个尺度显得合手 */
-const TARGET = { qianren: 1.62, zhuque: 2.15, guanri: 1.35, fuyou: 0.42, zhenyue: 1.25 };
+const TARGET = { qianren: 1.62, zhuque: 2.15, guanri: 1.75, fuyou: 0.42, zhenyue: 1.25 };
 
 /**
  * 握持姿态。**按武器类型分档**，不是所有武器一个姿势。
@@ -55,9 +56,9 @@ const TARGET = { qianren: 1.62, zhuque: 2.15, guanri: 1.35, fuyou: 0.42, zhenyue
 export const GRIP_POSE = {
   /* 刀：正握，柄贴手心。原来的姿态本来就对，保持。 */
   melee_blade: { offset: [0, 0.02, 0], tilt: 0, roll: 0 },
-  /* 长柄：握在柄尾往前一点，尖端略微下压。
-     offset 的 −Y 是"沿手骨往回退"，让杆尾露出手背而不是全戳在前面。 */
-  melee_pole: { offset: [0, -0.16, 0.02], tilt: -0.22, roll: 0 },
+  /* 长柄：折叠态也比刀长，待机时把尖端抬到腰线以上，避免杆尾/刃端插地。
+     略向手外侧移，防止折叠月刃穿进大腿护甲。 */
+  melee_pole: { offset: [0.035, 0.08, 0.09], tilt: 0.46, roll: -0.08 },
   /* 枪械：握把贴手心、枪管略微下压指向前方。
      枪不该沿手骨轴伸出去，那样会斜指天。 */
   ranged: { offset: [0.015, 0.01, 0.015], tilt: -0.30, roll: 0.12 },
@@ -93,6 +94,9 @@ export const ARSENAL = [
     gripEnd: +1,
     grip: "melee_blade",
     length: TARGET.qianren,
+    /* 单侧刃缘。from/to 是从握点到武器末端的归一化区间；side=-1 选刀身
+     * 局部 -Y 那一边。刃光和拖尾共用这份几何事实，不能各猜一次。 */
+    bladeEdge: { from: 0.08, to: 0.985, side: -1 },
     /* 碎裂是"打出去再回来"的招式演出，不是常驻姿态：
      * 动画首尾都是完整的刀，中段才是散开的。所以它的 deployTime 是
      * **一次性播放**的时长，播完回到握持态，而不是停在末帧。 */
@@ -112,6 +116,8 @@ export const ARSENAL = [
     gripEnd: +1,
     grip: "melee_pole",
     length: TARGET.zhuque,
+    /* 长柄本身不发光，只让末端月刃的外侧刃口亮。 */
+    bladeEdge: { from: 0.72, to: 0.995, side: -1 },
     oneShot: false,
     // 长柄：够得远、挥得慢
     reach: 1.55,
@@ -201,6 +207,15 @@ export class ArsenalPiece {
     this.clip = null;
     this.deployT = 0;       // 0 = 收纳，1 = 完全部署
     this.playing = false;
+    this.bladeGlow = 0;
+    this.bladeGlowUniform = { value: 0 };
+    this.bladeGlowMeshes = [];
+    this.bladeGlowMaterial = null;
+    this.bladeGlowGain = 1;
+    this._bladeOuterTarget = new THREE.Color(0xe0301e);
+    this._bladeCoreTarget = new THREE.Color(0xfff4e8);
+    this.bladeEdgePath = null;
+    this.bladeLight = null;
   }
 
   async load(loader = new GLTFLoader()) {
@@ -322,6 +337,10 @@ export class ArsenalPiece {
     /* 上面这次归零只是**基准**，不是终值 —— 见 #syncGrip。
      * 部署动画会移动零件，所以「握持端在哪」每一帧都不一样。 */
     this.gripBaseX = inner.position.x;
+    /* 必须在部署完成态提取刃缘：朱雀戟收纳时各节叠在一起，拿那一帧算轮廓
+     * 会把发光带画到杆身上。提取结果写回每个真实网格的顶点属性，所以零件
+     * 后续移动/碎裂时光仍然跟着零件走。 */
+    this.#buildBladeEdge();
     if (this.action) {
       this.action.time = restore;
       this.mixer.update(0);
@@ -383,7 +402,7 @@ export class ArsenalPiece {
     const toAlign = _mA.copy(this.align.matrixWorld).invert();
     let min = Infinity;
     this.oriented.traverse((o) => {
-      if (!o.isMesh || !o.geometry) return;
+      if (!o.isMesh || !o.geometry || o.userData.weaponBladeGlow) return;
       if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
       const bb = o.geometry.boundingBox;
       if (!bb) return;
@@ -409,11 +428,199 @@ export class ArsenalPiece {
     return k;
   }
 
-  /** 刀刃两端的世界坐标，给刀光拖尾。摆正后刀尖在局部 +X 一个原长处 */
+  /**
+   * 从部署完成态的真实网格提取一侧刃缘。
+   *
+   * 武器先被统一成「握点在 align 原点、尖端沿 +X」，所以沿 X 分箱，取每箱
+   * 指定一侧的 Y 极值就是刃缘轮廓。顶点离轮廓越近，bladeEdgeGlow 权重越高。
+   * 这比画一根笔直的假线可靠：朱雀戟是弯月刃，千刃又由 20 个活动零件组成。
+   */
+  #buildBladeEdge() {
+    const edge = this.spec.bladeEdge;
+    if (!edge || !this.oriented || !this.rawLength) return;
+
+    this.align.updateWorldMatrix(true, true);
+    const toAlign = this.align.matrixWorld.clone().invert();
+    const meshes = [];
+    const bins = 72;
+    const minY = new Float32Array(bins).fill(Infinity);
+    const maxY = new Float32Array(bins).fill(-Infinity);
+    const minZ = new Float32Array(bins).fill(Infinity);
+    const maxZ = new Float32Array(bins).fill(-Infinity);
+    const p = new THREE.Vector3();
+
+    this.oriented.traverse((mesh) => {
+      if (!mesh.isMesh || !mesh.geometry?.attributes?.position || mesh.userData.weaponBladeGlow) return;
+      const toLocal = new THREE.Matrix4().multiplyMatrices(toAlign, mesh.matrixWorld);
+      const position = mesh.geometry.attributes.position;
+      const points = new Float32Array(position.count * 3);
+      for (let i = 0; i < position.count; i += 1) {
+        p.fromBufferAttribute(position, i).applyMatrix4(toLocal);
+        points[i * 3] = p.x;
+        points[i * 3 + 1] = p.y;
+        points[i * 3 + 2] = p.z;
+        const t = THREE.MathUtils.clamp(p.x / this.rawLength, 0, 0.999999);
+        const bin = Math.floor(t * bins);
+        minY[bin] = Math.min(minY[bin], p.y);
+        maxY[bin] = Math.max(maxY[bin], p.y);
+        minZ[bin] = Math.min(minZ[bin], p.z);
+        maxZ[bin] = Math.max(maxZ[bin], p.z);
+      }
+      meshes.push({ mesh, points });
+    });
+    if (!meshes.length) return;
+
+    /* 有些窄分箱正好落在零件缝里。用最近的有效箱补齐，避免刃光在机械分段处
+     * 断一格；真实的零件间隙仍然会保留，因为那里本来就没有三角面。 */
+    for (let i = 0; i < bins; i += 1) {
+      if (Number.isFinite(minY[i])) continue;
+      let nearest = -1;
+      for (let d = 1; d < bins; d += 1) {
+        if (i - d >= 0 && Number.isFinite(minY[i - d])) { nearest = i - d; break; }
+        if (i + d < bins && Number.isFinite(minY[i + d])) { nearest = i + d; break; }
+      }
+      if (nearest < 0) continue;
+      minY[i] = minY[nearest];
+      maxY[i] = maxY[nearest];
+      minZ[i] = minZ[nearest];
+      maxZ[i] = maxZ[nearest];
+    }
+
+    const material = new THREE.ShaderMaterial({
+      name: `${this.spec.key}-blade-edge-glow`,
+      uniforms: {
+        uIntensity: this.bladeGlowUniform,
+        uOuter: { value: new THREE.Color(0xe0301e) },
+        uCore: { value: new THREE.Color(0xfff4e8) },
+      },
+      vertexShader: /* glsl */ `
+        attribute float bladeEdgeGlow;
+        varying float vBladeEdgeGlow;
+        void main() {
+          vBladeEdgeGlow = bladeEdgeGlow;
+          vec3 lifted = position + normal * 0.0015;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(lifted, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uIntensity;
+        uniform vec3 uOuter;
+        uniform vec3 uCore;
+        varying float vBladeEdgeGlow;
+        void main() {
+          float edge = smoothstep(0.02, 1.0, vBladeEdgeGlow);
+          float alpha = edge * uIntensity;
+          if (alpha < 0.004) discard;
+          vec3 color = mix(uOuter * 1.25, uCore * 2.4, pow(edge, 3.0));
+          gl_FragColor = vec4(color, alpha);
+        }
+      `,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    this.bladeGlowMaterial = material;
+
+    const from = THREE.MathUtils.clamp(edge.from ?? 0, 0, 1);
+    const to = THREE.MathUtils.clamp(edge.to ?? 1, from, 1);
+    const side = edge.side >= 0 ? 1 : -1;
+    const fade = Math.min(0.035, Math.max(0.008, (to - from) * 0.12));
+    for (const { mesh, points } of meshes) {
+      const geometry = mesh.geometry.clone();
+      const glow = new Float32Array(geometry.attributes.position.count);
+      let peak = 0;
+      for (let i = 0; i < glow.length; i += 1) {
+        const x = points[i * 3];
+        const y = points[i * 3 + 1];
+        const t = x / this.rawLength;
+        if (t < from || t > to) continue;
+        const bin = THREE.MathUtils.clamp(Math.floor(t * bins), 0, bins - 1);
+        const width = Math.max(1e-5, maxY[bin] - minY[bin]);
+        const distance = side > 0 ? maxY[bin] - y : y - minY[bin];
+        const band = Math.max(this.rawLength * 0.0035, width * 0.18);
+        const rim = THREE.MathUtils.clamp(1 - distance / band, 0, 1);
+        const startFade = THREE.MathUtils.smoothstep(t, from, from + fade);
+        const endFade = 1 - THREE.MathUtils.smoothstep(t, to - fade, to);
+        glow[i] = Math.pow(rim, 1.35) * startFade * endFade;
+        peak = Math.max(peak, glow[i]);
+      }
+      if (peak < 0.05) continue;
+      geometry.setAttribute("bladeEdgeGlow", new THREE.BufferAttribute(glow, 1));
+      mesh.geometry = geometry;
+      const halo = new THREE.Mesh(geometry, material);
+      halo.name = `${mesh.name || "part"}-blade-edge-glow`;
+      halo.userData.weaponBladeGlow = true;
+      halo.castShadow = false;
+      halo.receiveShadow = false;
+      halo.frustumCulled = false;
+      halo.renderOrder = (mesh.renderOrder ?? 0) + 2;
+      halo.visible = false;
+      halo.raycast = () => {};
+      mesh.add(halo);
+      this.bladeGlowMeshes.push(halo);
+    }
+
+    /* 拖尾取样也从这条刃缘来，不再用武器中心轴。路径存的是 align 局部坐标，
+     * 所以父骨、握姿、角色朝向怎么动，世界坐标都由同一条 matrixWorld 给出。 */
+    this.bladeEdgePath = [];
+    const pathSamples = 9;
+    for (let i = 0; i < pathSamples; i += 1) {
+      const t = THREE.MathUtils.lerp(from + fade, to - fade, i / (pathSamples - 1));
+      const bin = THREE.MathUtils.clamp(Math.floor(t * bins), 0, bins - 1);
+      const y = side > 0 ? maxY[bin] : minY[bin];
+      const z = (minZ[bin] + maxZ[bin]) * 0.5;
+      this.bladeEdgePath.push(new THREE.Vector3(t * this.rawLength, y, z));
+    }
+
+    /* 不放 PointLight：它会把地面/装甲也染成技能色。刃缘和拖尾本身用加法材质
+       足够亮，颜色必须停留在特效上，不能泄漏到世界材质。 */
+  }
+
+  /** 只在真正握到手里时点亮；阻尼让出鞘/收刀没有一帧硬闪。 */
+  setBladeHeld(on, dt = 1 / 60, style = null) {
+    if (!this.spec.bladeEdge) return;
+    const target = on ? 1 : 0;
+    const k = dt > 0 ? 1 - Math.exp(-20 * dt) : 1;
+    const colorK = dt > 0 ? 1 - Math.exp(-14 * dt) : 1;
+    if (style && this.bladeGlowMaterial) {
+      this._bladeOuterTarget.set(style.edge ?? 0xe0301e);
+      this._bladeCoreTarget.set(style.core ?? 0xfff4e8);
+      this.bladeGlowMaterial.uniforms.uOuter.value.lerp(this._bladeOuterTarget, colorK);
+      this.bladeGlowMaterial.uniforms.uCore.value.lerp(this._bladeCoreTarget, colorK);
+      this.bladeGlowGain += ((style.intensity ?? 1) - this.bladeGlowGain) * colorK;
+      for (const mesh of this.bladeGlowMeshes) setFxLayer(mesh, style);
+      setFxLayer(this.bladeLight, style);
+    }
+    this.bladeGlow += (target - this.bladeGlow) * k;
+    if (Math.abs(this.bladeGlow - target) < 1e-3) this.bladeGlow = target;
+    this.bladeGlowUniform.value = this.bladeGlow * this.bladeGlowGain;
+    const visible = this.bladeGlow > 0.004;
+    for (const mesh of this.bladeGlowMeshes) mesh.visible = visible;
+    if (this.bladeLight) {
+      this.bladeLight.visible = visible;
+      if (this.bladeGlowMaterial) {
+        this.bladeLight.color.copy(this.bladeGlowMaterial.uniforms.uOuter.value);
+      }
+      this.bladeLight.intensity = 2.6 * this.bladeGlow * this.bladeGlow * this.bladeGlowGain;
+    }
+  }
+
+  /** 刀刃两端的世界坐标，给刀光拖尾。优先使用实际提取出的单侧刃缘。 */
   bladeEnds(base = new THREE.Vector3(), tip = new THREE.Vector3()) {
-    if (!this.loaded || !this.oriented) return null;
-    this.oriented.getWorldPosition(base);
-    tip.set(this.rawLength ?? 1, 0, 0).applyMatrix4(this.oriented.matrixWorld);
+    if (!this.loaded || !this.align) return null;
+    this.align.updateWorldMatrix(true, false);
+    if (this.bladeEdgePath?.length >= 2) {
+      base.copy(this.bladeEdgePath[0]).applyMatrix4(this.align.matrixWorld);
+      tip.copy(this.bladeEdgePath[this.bladeEdgePath.length - 1]).applyMatrix4(this.align.matrixWorld);
+      return { base, tip };
+    }
+    base.set(0, 0, 0).applyMatrix4(this.align.matrixWorld);
+    tip.set(this.rawLength ?? 1, 0, 0).applyMatrix4(this.align.matrixWorld);
     return { base, tip };
   }
 

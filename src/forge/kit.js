@@ -1,10 +1,10 @@
 /**
- * 20 个技能共用的零件库。
+ * 22 个技能共用的零件库。
  *
  * ══════════════════════════════════════════════════════════════════════
  * 为什么是"零件"而不是 20 个独立文件
  * ══════════════════════════════════════════════════════════════════════
- * 20 个技能 × 每个 8 层 = 160 个视觉元素。一个技能一个文件的话，
+ * 22 个技能 × 每个 8 层 = 176 个视觉元素。一个技能一个文件的话，
  * 「贴地环」这种东西会被写 6 遍，改一次要改 6 处，迟早漂移。
  *
  * 但也**不能只有一个通用零件**然后靠参数区分 —— 那正是上一版
@@ -376,6 +376,40 @@ export function createSpriteGeometry(count = 64) {
   g.setAttribute("position", new BufferAttribute(pos, 3));
   g.setAttribute("aIndex", new InstancedBufferAttribute(si, 1));
   g.instanceCount = n;
+  g.boundingSphere = HUGE();
+  return g;
+}
+
+
+/**
+ * 环形竖带 `(t, side)`：开放的雾幕 / 薄纱 / 流体层。
+ *
+ * 与球壳的区别是拓扑：它没有闭合体积，横向宽度和纵向长度分开，
+ * 所以能沿地面铺开而不会被读成球或护罩。shader 负责把 t 解释为
+ * 完整环向角度、把 side 解释为上下边；这里仅携带归一化参数。
+ */
+export function createVeilGeometry(nodes = 48, sides = 2) {
+  const steps = Math.max(2, Math.round(nodes));
+  const strips = Math.max(1, Math.round(sides));
+  const pos = new Float32Array(steps * 2 * 3);
+  for (let i = 0; i < steps; i += 1) {
+    const t = i / (steps - 1), o = i * 6;
+    pos[o] = t; pos[o + 1] = -1;
+    pos[o + 3] = t; pos[o + 4] = 1;
+  }
+  const idx = new Uint16Array((steps - 1) * 6);
+  for (let i = 0; i < steps - 1; i += 1) {
+    const a = i * 2, o = i * 6;
+    idx[o] = a; idx[o + 1] = a + 1; idx[o + 2] = a + 2;
+    idx[o + 3] = a + 1; idx[o + 4] = a + 3; idx[o + 5] = a + 2;
+  }
+  const g = new InstancedBufferGeometry();
+  g.setAttribute("position", new BufferAttribute(pos, 3));
+  g.setIndex(new BufferAttribute(idx, 1));
+  const si = new Float32Array(strips);
+  for (let i = 0; i < strips; i += 1) si[i] = i;
+  g.setAttribute("aVeil", new InstancedBufferAttribute(si, 1));
+  g.instanceCount = strips;
   g.boundingSphere = HUGE();
   return g;
 }

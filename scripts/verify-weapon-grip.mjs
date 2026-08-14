@@ -97,6 +97,29 @@ check(
   handWeapons.map((w) => `${w.key}:${w.grip}`).join(" ")
 );
 
+/* ── 2b. 近战刃缘与拖尾必须共享同一份几何定义 ──
+ * 旧实现把拖尾放在武器中心轴上；武器模型自己却没有发光基准，所以动作一快
+ * 两者就各走各的。现在两把近战都声明 bladeEdge，远程枪不声明。 */
+const bladeEdgeTags = blocks.map((block) => ({
+  key: block.match(/^\s*"(\w+)"/)?.[1],
+  kind: block.match(/kind:\s*"(\w+)"/)?.[1],
+  bladeEdge: /\bbladeEdge:\s*\{/.test(block),
+})).filter((w) => w.key && w.kind);
+const meleeEdges = bladeEdgeTags.filter((w) => w.kind === "melee");
+check(
+  "两把近战武器都声明单侧刃缘，远程武器不冒充刀刃",
+  meleeEdges.length === 2
+    && meleeEdges.every((w) => w.bladeEdge)
+    && bladeEdgeTags.filter((w) => w.kind === "ranged").every((w) => !w.bladeEdge),
+  bladeEdgeTags.map((w) => `${w.key}=${w.bladeEdge ? "刃缘" : "无"}`).join(" ")
+);
+const bladeEndsBody = src.match(/bladeEnds\(base[\s\S]*?\n {2}\}/)?.[0] ?? "";
+check(
+  "拖尾端点从同一条 bladeEdgePath 取，并在 align 空间换算世界坐标",
+  bladeEndsBody.includes("bladeEdgePath") && bladeEndsBody.includes("this.align.matrixWorld"),
+  bladeEndsBody ? "" : "找不到 bladeEnds"
+);
+
 /* ── 3. #syncGrip 必须挂在 setDeploy 上 ──
  * 这是整个修复的关键：握点重算要跟着部署进度走。
  * 只在加载时算一次的话，收纳态和中途态的偏移就会回来。 */

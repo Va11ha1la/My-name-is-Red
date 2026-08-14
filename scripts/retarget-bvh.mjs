@@ -63,12 +63,14 @@ const flag = (name, fallback) => {
  * 产物路径写死而输入可变，是这类静默污染的通用形状。
  */
 const TARGET = flag("target", "character");
-const TARGET_GLB = {
+const GLB_FLAG = flag("glb", "");
+const MOTION_FLAG = flag("motion", "");
+const TARGET_GLB = GLB_FLAG || {
   character: "../public/models/mecha.glb",
   boss: "../public/models/boss.glb",
 }[TARGET];
 if (!TARGET_GLB) {
-  console.error(`--target 只能是 character 或 boss，收到 "${TARGET}"`);
+  console.error(`--target 只能是 character 或 boss，或改用 --glb <路径>，收到 "${TARGET}"`);
   process.exit(1);
 }
 const GLB = resolve(import.meta.dirname, TARGET_GLB);
@@ -744,7 +746,7 @@ for (const spec of specs) {
    混在一起读出来的位移量会差整整一倍。 */
 const MOTION_JSON = resolve(
   import.meta.dirname,
-  TARGET === "boss" ? "../public/models/boss-root-motion.json" : "../public/models/root-motion.json"
+  MOTION_FLAG || (TARGET === "boss" ? "../public/models/boss-root-motion.json" : "../public/models/root-motion.json")
 );
 let existing = {};
 try {

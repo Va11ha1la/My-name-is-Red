@@ -32,7 +32,7 @@ const _scaleV = new Vector3();
  * ══════════════════════════════════════════════════════════════════════ */
 export const stoneGrove = {
   id: "grove", label: "石林", duration: 2.2, palette: "bone",
-  aim: { shape: "line", range: 12 },
+  aim: { shape: "line", range: 20 },
 
   build(a) {
     /* 石柱：粗。细的读成骨刺，那是 14 的活。
@@ -57,8 +57,8 @@ export const stoneGrove = {
     a.cracks = [];
     for (let i = 0; i < 10; i += 1) a.cracks.push(a.glow(createDiscGeometry(32, 4), a.crack));
 
-    a.dust = createSpriteMaterial("ash", { mode: 1, count: 36, reach: 4.0, size: 0.34, rise: 2.4, shape: 0 });
-    a.glow(createSpriteGeometry(36), a.dust);
+    a.dust = createSpriteMaterial("mist", { mode: 1, count: 26, reach: 3.6, size: 0.28, rise: 1.8, shape: 0 });
+    a.glow(createSpriteGeometry(26), a.dust);
   },
 
   animate(a, t) {
@@ -88,7 +88,7 @@ export const stoneGrove = {
  * ══════════════════════════════════════════════════════════════════════ */
 export const thornChain = {
   id: "thorn", label: "荆锁", duration: 2.4, palette: "bone",
-  aim: { shape: "zone", range: 11, radius: 2.2 },
+  aim: { shape: "zone", range: 20, radius: 2.2 },
 
   build(a) {
     // 藤：strand 的藤模式，uCurl 当收紧量

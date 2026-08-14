@@ -43,122 +43,832 @@ html, body {
 #debug .bar { color: var(--red); }
 
 /* ------------------------------------------------------- 玩法浮层 HUD
- * 三色：纸白读数、朱红强调、墨底。和场景用的是同一套颜色，
- * 所以 HUD 不会看起来像贴在游戏外面的另一个软件。 */
+ * 黑漆、纸白、朱红三色，形状来自断裂牌位与机甲装甲的切角。没有通用玻璃卡片，
+ * 生命、朱脉、节律和 Boss 都使用同一套刻线与红色脉冲语法。 */
 #hud {
+  --hp-ratio: 1;
   position: absolute;
-  top: 12px;
+  z-index: 12;
+  top: 14px;
   left: 50%;
+  width: min(560px, calc(100vw - 32px));
+  padding: 10px 18px 9px 12px;
+  color: var(--paper);
+  background:
+    linear-gradient(102deg, rgba(224, 48, 30, 0.16), transparent 22%),
+    linear-gradient(90deg, rgba(6, 6, 6, 0.94), rgba(10, 10, 10, 0.76));
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.28),
+    inset 0 1px rgba(242, 239, 233, 0.13),
+    inset 0 -1px rgba(224, 48, 30, 0.2);
+  clip-path: polygon(0 0, calc(100% - 24px) 0, 100% 22px, 100% 100%, 18px 100%, 0 calc(100% - 18px));
   transform: translateX(-50%);
-  width: min(420px, calc(100vw - 24px));
-  padding: 8px 10px 7px;
-  border: 1px solid rgba(242, 239, 233, 0.14);
-  background: rgba(10, 10, 10, 0.68);
+  transition: opacity 0.35s ease;
   pointer-events: none;
-  backdrop-filter: blur(3px);
+  backdrop-filter: blur(7px);
 }
-
-#hud-bar {
-  height: 6px;
-  background: rgba(242, 239, 233, 0.12);
-  overflow: hidden;
-}
-#hud-bar > i {
-  display: block;
-  width: 100%;
-  height: 100%;
-  background: var(--paper);
-  transition: width 0.16s linear;
-}
-/* 低血：血条转红并呼吸。数字要凑近才看得见，颜色在余光里就能看见 */
-#hud.low #hud-bar > i { background: var(--red); animation: hud-pulse 0.6s infinite alternate; }
-@keyframes hud-pulse { from { opacity: 1; } to { opacity: 0.42; } }
-
-/* ── Boss 血条 ──
-   横跨屏幕顶部，是 Boss 战的标准语言：一看这条出现就知道"这一间不一样"。
-   刻意和玩家血条反色 —— 玩家是纸白，Boss 是朱红，两条永远不会读混。 */
-#boss-hud {
+#hud::before {
+  content: "";
   position: absolute;
-  top: 74px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(52vw, 720px);
-  display: flex;
-  flex-direction: column;
+  top: 0;
+  left: 74px;
+  right: 24px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--red), rgba(242, 239, 233, 0.22), transparent);
+}
+#hud::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 92px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--red));
+  box-shadow: 0 0 12px rgba(224, 48, 30, 0.52);
+}
+
+.hud-vitals {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
   align-items: center;
-  gap: 5px;
-  opacity: 0;
-  transition: opacity 0.45s ease;
-  pointer-events: none;
+  gap: 12px;
 }
-#boss-hud.on { opacity: 1; }
-#boss-hud > span {
-  font-size: 12px;
-  letter-spacing: 0.34em;
-  color: rgba(242, 239, 233, 0.9);
-  text-indent: 0.34em;   /* 抵掉字间距在末尾多出来的那一格，视觉才真的居中 */
+.hud-sigil {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  color: var(--paper);
+  background: rgba(224, 48, 30, 0.16);
+  border: 1px solid rgba(224, 48, 30, 0.88);
+  transform: rotate(45deg) scale(0.78);
+  box-shadow: 0 0 24px rgba(224, 48, 30, 0.22), inset 0 0 18px rgba(224, 48, 30, 0.16);
 }
-#boss-hud #boss-bar {
-  width: 100%;
-  height: 5px;
-  background: rgba(242, 239, 233, 0.14);
-  overflow: hidden;
+.hud-sigil::before,
+.hud-sigil::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border: 1px solid rgba(242, 239, 233, 0.18);
 }
-#boss-hud #boss-bar > i {
-  display: block;
-  width: 100%;
-  height: 100%;
-  background: var(--red);
-  transition: width 0.2s linear;
+.hud-sigil::after { inset: 12px; border-color: rgba(224, 48, 30, 0.48); }
+.hud-sigil > i {
+  position: absolute;
+  width: 74px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(224, 48, 30, 0.8), transparent);
 }
-
-#hud-meta {
-  display: flex;
+.hud-sigil > span {
+  position: relative;
+  z-index: 1;
+  font: 800 24px/1 "Songti SC", "SimSun", serif;
+  transform: rotate(-45deg) scale(1.28);
+  text-shadow: 0 0 12px rgba(224, 48, 30, 0.9);
+}
+.hud-stack { min-width: 0; }
+.hud-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: baseline;
-  gap: 7px;
-  margin-top: 6px;
-  font: 11px/1.4 "Cascadia Mono", "Consolas", ui-monospace, monospace;
+  gap: 10px;
+  margin-bottom: 5px;
+}
+#hud-chapter,
+#hud-state {
+  color: var(--red);
+  font: 700 9px/1 "Cascadia Mono", "Consolas", monospace;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+#hud-scene {
+  overflow: hidden;
+  color: var(--paper);
+  font: 800 15px/1 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.22em;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-#hud-meta .d { color: var(--red); font-weight: 700; letter-spacing: 0.04em; }
-#hud-meta .s { color: var(--paper); margin-right: auto; }
+#hud-state {
+  padding-left: 9px;
+  color: rgba(242, 239, 233, 0.58);
+  border-left: 1px solid rgba(224, 48, 30, 0.52);
+}
+.hud-gauge {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 72px;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.hud-gauge + .hud-gauge { margin-top: 5px; }
+.hud-token {
+  color: rgba(242, 239, 233, 0.62);
+  font: 800 12px/1 "Songti SC", "SimSun", serif;
+}
+#hud-bar,
+#hud-xp {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  transform: skewX(-12deg);
+}
+#hud-bar {
+  height: 8px;
+  background: rgba(242, 239, 233, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(242, 239, 233, 0.08);
+}
+#hud-xp {
+  height: 5px;
+  background: rgba(224, 48, 30, 0.13);
+  box-shadow: inset 0 0 0 1px rgba(224, 48, 30, 0.12);
+}
+#hud-bar > i,
+#hud-xp > i {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 0;
+  height: 100%;
+  transform-origin: left;
+  transition: width 0.16s linear;
+}
+#hud-bar > i {
+  width: 100%;
+  background: linear-gradient(90deg, rgba(242, 239, 233, 0.62), var(--paper));
+  box-shadow: 0 0 10px rgba(242, 239, 233, 0.28);
+}
+#hud-xp > i {
+  background: linear-gradient(90deg, #8e160f, var(--red) 72%, #ff7058);
+  box-shadow: 0 0 10px rgba(224, 48, 30, 0.74);
+  transition-duration: 0.2s;
+}
+#hud-bar > b,
+#hud-xp > b,
+#boss-bar > b {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  display: block;
+  background: repeating-linear-gradient(90deg, transparent 0 19%, rgba(10, 10, 10, 0.62) 19% 19.7%);
+}
+#hud-hp,
+#hud-xp-value,
+#hud-level,
+#hud-points {
+  font: 700 9px/1 "Cascadia Mono", "Consolas", monospace;
+  white-space: nowrap;
+}
+#hud-hp { color: rgba(242, 239, 233, 0.86); text-align: right; }
+.hud-vein { grid-template-columns: 22px minmax(0, 1fr) 54px 60px 54px; }
+#hud-xp-value { color: rgba(242, 239, 233, 0.48); text-align: right; }
+#hud-level { color: var(--red); text-align: right; }
+#hud-points {
+  color: rgba(242, 239, 233, 0.42);
+  font-style: normal;
+  text-align: right;
+}
+#hud.has-points #hud-points {
+  color: var(--paper);
+  text-shadow: 0 0 9px rgba(224, 48, 30, 0.92);
+  animation: points-ready 1.15s ease-in-out infinite alternate;
+}
+@keyframes points-ready { to { color: var(--red); transform: translateX(-2px); } }
+
+#hud-meta,
+#hud-boons {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: 66px;
+  white-space: nowrap;
+}
+#hud-meta {
+  min-height: 13px;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(242, 239, 233, 0.08);
+  font: 700 9px/1.2 "Cascadia Mono", "Consolas", monospace;
+  letter-spacing: 0.08em;
+}
+#hud-meta > i,
+#hud-boons > i {
+  width: 3px;
+  height: 3px;
+  background: var(--red);
+  transform: rotate(45deg);
+  box-shadow: 0 0 6px rgba(224, 48, 30, 0.8);
+}
 #hud-meta .k { color: rgba(242, 239, 233, 0.4); }
 #hud-meta .v { color: var(--paper); }
-#hud-meta .ok { color: var(--red); letter-spacing: 0.08em; }
-
-#hud-boons { display: flex; gap: 4px; margin-top: 5px; min-height: 17px; }
-#hud-boons b {
-  display: inline-grid;
-  place-items: center;
-  width: 17px;
-  height: 17px;
-  border: 1px solid rgba(224, 48, 30, 0.6);
-  color: var(--red);
-  font-size: 11px;
-  font-weight: 400;
+#hud-meta .ok { color: var(--red); letter-spacing: 0.14em; }
+#hud-boons {
+  min-height: 12px;
+  margin-top: 4px;
+  color: rgba(242, 239, 233, 0.42);
+  font: 9px/1.2 "Cascadia Mono", "Consolas", monospace;
+  letter-spacing: 0.05em;
 }
-#hud-boons .k { color: rgba(242, 239, 233, 0.3); font-size: 10px; }
+#hud-boons b {
+  padding: 2px 5px;
+  color: var(--red);
+  border-left: 2px solid var(--red);
+  background: rgba(224, 48, 30, 0.08);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+#hud-boons .k { color: rgba(242, 239, 233, 0.38); }
 
-/* 屏幕中央的一行字：门口提示、清场提示、败北。
-   放在偏下三分之一处 —— 正中会压在角色头上。 */
+#hud-xp-pop {
+  position: absolute;
+  right: 20px;
+  bottom: -22px;
+  color: var(--red);
+  font: 800 10px/1 "Cascadia Mono", "Consolas", monospace;
+  letter-spacing: 0.12em;
+  opacity: 0;
+  text-shadow: 0 0 10px rgba(224, 48, 30, 0.9), 0 2px 8px #000;
+  transform: translateY(5px);
+}
+#hud-xp-pop.on { animation: xp-pop 1.05s ease-out both; }
+#hud-xp-pop.level-up { color: var(--paper); font-size: 11px; }
+#hud.xp-pulse #hud-xp > i { animation: xp-gauge-pulse 0.42s ease-out; }
+@keyframes xp-pop {
+  0% { opacity: 0; transform: translateY(7px) scale(0.94); }
+  16%, 68% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-9px) scale(0.98); }
+}
+@keyframes xp-gauge-pulse {
+  0% { filter: brightness(2.6); box-shadow: 0 0 22px rgba(224, 48, 30, 1); }
+  100% { filter: brightness(1); }
+}
+
+/* 低血只改变生命语义，不把整块 HUD 染红。 */
+#hud.low .hud-sigil { animation: hud-sigil-pulse 0.62s ease-in-out infinite alternate; }
+#hud.low #hud-bar > i {
+  background: linear-gradient(90deg, #82140d, var(--red));
+  box-shadow: 0 0 13px rgba(224, 48, 30, 0.88);
+  animation: hud-life-pulse 0.62s ease-in-out infinite alternate;
+}
+@keyframes hud-life-pulse { to { opacity: 0.5; } }
+@keyframes hud-sigil-pulse { to { box-shadow: 0 0 34px rgba(224, 48, 30, 0.65); } }
+
+/* ── Boss 血条：牌位铭牌 + 命拍意图。 */
+#boss-hud {
+  position: absolute;
+  z-index: 11;
+  top: 126px;
+  left: 50%;
+  width: min(62vw, 720px);
+  padding: 0 12px;
+  color: var(--paper);
+  opacity: 0;
+  transform: translate(-50%, -10px);
+  transition: opacity 0.42s ease, transform 0.42s ease;
+  pointer-events: none;
+}
+#boss-hud.on { opacity: 1; transform: translate(-50%, 0); }
+.boss-heading {
+  display: grid;
+  grid-template-columns: 110px 1fr 48px;
+  align-items: end;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.boss-heading small,
+.boss-heading b,
+.boss-cadence {
+  font: 700 9px/1 "Cascadia Mono", "Consolas", monospace;
+  letter-spacing: 0.16em;
+}
+.boss-heading small { color: var(--red); }
+.boss-heading span {
+  color: var(--paper);
+  font: 800 17px/1 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.34em;
+  text-align: center;
+  text-indent: 0.34em;
+  text-shadow: 0 2px 8px #000;
+}
+.boss-heading b { color: rgba(242, 239, 233, 0.7); text-align: right; }
+#boss-bar {
+  position: relative;
+  width: 100%;
+  height: 7px;
+  overflow: hidden;
+  background: rgba(242, 239, 233, 0.11);
+  border-top: 1px solid rgba(242, 239, 233, 0.16);
+  border-bottom: 1px solid rgba(224, 48, 30, 0.22);
+  transform: skewX(-12deg);
+}
+#boss-bar > i {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, #9c170f, var(--red) 74%, #ff6b52);
+  box-shadow: 0 0 14px rgba(224, 48, 30, 0.72);
+  transition: width 0.18s linear;
+}
+.boss-cadence {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+  color: rgba(242, 239, 233, 0.44);
+  text-shadow: 0 1px 6px #000;
+}
+.boss-cadence > i {
+  width: 24px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--red), transparent);
+}
+#boss-move { color: rgba(242, 239, 233, 0.76); }
+#boss-beat { color: var(--red); }
+#boss-hud.boss-critical #boss-bar > i { animation: boss-critical 0.5s ease-in-out infinite alternate; }
+@keyframes boss-critical { to { filter: brightness(1.7); opacity: 0.68; } }
+
+/* 屏幕空间铭文：清场佛龛、出口、败北。 */
 #hud-center {
   position: absolute;
+  z-index: 14;
   left: 0;
   right: 0;
   top: 62%;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 7px;
   opacity: 0;
-  transition: opacity 0.2s;
+  transform: translateY(10px);
+  transition: opacity 0.22s ease, transform 0.22s ease;
   pointer-events: none;
-  text-shadow: 0 1px 6px rgba(10, 10, 10, 0.9);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.96);
 }
-#hud-center.on { opacity: 1; }
-#hud-center strong { font-size: 30px; color: var(--red); line-height: 1; }
-#hud-center em { font-size: 46px; color: var(--red); font-style: normal; letter-spacing: 0.2em; }
-#hud-center span { font-size: 12px; color: rgba(242, 239, 233, 0.82); letter-spacing: 0.08em; }
+#hud-center.on { opacity: 1; transform: translateY(0); }
+#hud-center strong,
+#hud-center em {
+  position: relative;
+  color: var(--red);
+  font: 800 31px/1 "Songti SC", "SimSun", serif;
+  font-style: normal;
+  letter-spacing: 0.2em;
+  text-indent: 0.2em;
+}
+#hud-center strong::after,
+#hud-center em::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 88px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--red), transparent);
+  transform: translateX(-50%);
+}
+#hud-center em { font-size: 48px; }
+#hud-center span {
+  padding: 4px 12px;
+  color: rgba(242, 239, 233, 0.82);
+  background: linear-gradient(90deg, transparent, rgba(10, 10, 10, 0.72), transparent);
+  font: 700 10px/1.3 "Cascadia Mono", "Consolas", monospace;
+  letter-spacing: 0.13em;
+}
+
+/* -------------------------------------------------- 节奏指引条
+ * 中央是与 AudioContext 同源的轨道，左右读数把“跟拍有收益”说清楚；
+ * 判定仍只读 beatguide.js 的位置，CSS 动画绝不参与时钟。 */
+#beat-guide {
+  position: absolute;
+  z-index: 10;
+  top: 160px;
+  left: 50%;
+  width: min(880px, calc(100vw - 64px));
+  height: 58px;
+  display: grid;
+  grid-template-columns: 116px minmax(240px, 1fr) 92px;
+  align-items: center;
+  gap: 13px;
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: top 0.34s ease, opacity 0.34s ease;
+  pointer-events: none;
+}
+#beat-guide.on { opacity: 1; }
+body.boss-active #beat-guide { top: 210px; }
+.beat-readout {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: end;
+  column-gap: 6px;
+  min-width: 0;
+  padding: 6px 8px;
+  background: linear-gradient(90deg, rgba(10, 10, 10, 0.82), rgba(10, 10, 10, 0.22));
+  border-left: 2px solid rgba(242, 239, 233, 0.2);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+  text-shadow: 0 1px 7px #000;
+}
+.beat-readout-sync {
+  background: linear-gradient(270deg, rgba(10, 10, 10, 0.82), rgba(10, 10, 10, 0.22));
+  border-right: 2px solid rgba(242, 239, 233, 0.2);
+  border-left: 0;
+  text-align: right;
+  clip-path: polygon(10px 0, 100% 0, 100% 100%, 0 100%, 0 10px);
+}
+.beat-readout span {
+  align-self: center;
+  color: rgba(242, 239, 233, 0.4);
+  font: 700 7px/1 "Cascadia Mono", "Consolas", monospace;
+  letter-spacing: 0.1em;
+}
+.beat-readout strong {
+  color: rgba(242, 239, 233, 0.78);
+  font: 800 20px/0.9 "Cascadia Mono", "Consolas", monospace;
+}
+.beat-readout small {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  color: rgba(242, 239, 233, 0.36);
+  font: 700 7px/1 "Cascadia Mono", "Consolas", monospace;
+  letter-spacing: 0.05em;
+}
+.beat-readout-sync small { text-align: right; }
+#beat-guide.chain-linked .beat-readout-chain { border-left-color: var(--red); }
+#beat-guide.chain-linked #beat-chain,
+#beat-guide.chain-hot #beat-sync { color: var(--red); text-shadow: 0 0 10px rgba(224, 48, 30, 0.8); }
+#beat-guide.chain-max .beat-readout { animation: rhythm-max 0.44s ease-in-out infinite alternate; }
+@keyframes rhythm-max { to { border-color: var(--red); filter: brightness(1.25); } }
+
+.beat-lane {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 38px;
+  background: linear-gradient(90deg, transparent, rgba(10, 10, 10, 0.67) 14% 86%, transparent);
+}
+#beat-track {
+  position: relative;
+  width: 100%;
+  height: 3px;
+  background: linear-gradient(
+    90deg,
+    rgba(224, 48, 30, 0) 0%,
+    rgba(224, 48, 30, 0.46) 18%,
+    rgba(242, 239, 233, 0.66) 50%,
+    rgba(224, 48, 30, 0.46) 82%,
+    rgba(224, 48, 30, 0) 100%
+  );
+  box-shadow: 0 0 10px rgba(224, 48, 30, 0.3);
+}
+#beat-track::before,
+#beat-track::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  width: 1px;
+  height: 9px;
+  background: rgba(242, 239, 233, 0.24);
+}
+#beat-track::before { left: 25%; }
+#beat-track::after { right: 25%; }
+#beat-track > .beat-mark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 18px;
+  margin: -9px 0 0 -2px;
+  background: var(--paper);
+  box-shadow: 0 0 8px rgba(242, 239, 233, 0.7);
+  opacity: 0;
+}
+#beat-track > .beat-mark.strong {
+  width: 6px;
+  height: 26px;
+  margin: -13px 0 0 -3px;
+  background: var(--red);
+  box-shadow: 0 0 12px rgba(224, 48, 30, 0.95);
+}
+#beat-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border: 2px solid rgba(224, 48, 30, 0.96);
+  transform: rotate(45deg) scale(var(--pulse, 1));
+  background: rgba(224, 48, 30, 0.12);
+  box-shadow: 0 0 15px rgba(224, 48, 30, 0.58), inset 0 0 10px rgba(224, 48, 30, 0.25);
+}
+#beat-ring::before,
+#beat-ring::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  background: var(--paper);
+  box-shadow: 0 0 6px rgba(242, 239, 233, 0.9);
+  transform: translate(-50%, -50%);
+}
+#beat-ring::before { width: 5px; height: 5px; }
+#beat-ring::after { width: 1px; height: 150%; background: rgba(242, 239, 233, 0.42); }
+#beat-ring.hit { animation: beat-hit 0.2s ease-out; }
+#beat-ring.hit.perfect { animation: beat-perfect 0.32s ease-out; }
+#beat-ring.hit.good {
+  border-color: rgba(242, 239, 233, 0.9);
+  box-shadow: 0 0 11px rgba(242, 239, 233, 0.5);
+  animation-duration: 0.16s;
+}
+@keyframes beat-hit {
+  0% {
+    transform: rotate(45deg) scale(1);
+    border-color: var(--paper);
+    background: rgba(242, 239, 233, 0.65);
+    box-shadow: 0 0 0 0 rgba(224, 48, 30, 0.95);
+  }
+  100% {
+    transform: rotate(45deg) scale(1.7);
+    border-color: rgba(224, 48, 30, 0);
+    background: transparent;
+    box-shadow: 0 0 0 14px rgba(224, 48, 30, 0);
+  }
+}
+@keyframes beat-perfect {
+  0% {
+    transform: rotate(45deg) scale(0.88);
+    border-color: var(--paper);
+    background: rgba(242, 239, 233, 0.86);
+    box-shadow: 0 0 0 0 rgba(224, 48, 30, 1), 0 0 30px rgba(242, 239, 233, 0.92);
+  }
+  45% {
+    transform: rotate(45deg) scale(1.9);
+    border-color: var(--red);
+    background: rgba(224, 48, 30, 0.22);
+    box-shadow: 0 0 0 12px rgba(224, 48, 30, 0.2), 0 0 34px rgba(242, 239, 233, 0.72);
+  }
+  100% {
+    transform: rotate(45deg) scale(2.35);
+    border-color: rgba(224, 48, 30, 0);
+    background: transparent;
+    box-shadow: 0 0 0 24px rgba(224, 48, 30, 0), 0 0 44px rgba(242, 239, 233, 0);
+  }
+}
+#beat-grade {
+  position: absolute;
+  left: 50%;
+  top: -7px;
+  color: var(--paper);
+  font: 900 11px/1 "Cascadia Mono", "Consolas", monospace;
+  letter-spacing: 0.16em;
+  opacity: 0;
+  text-shadow: 0 0 10px rgba(224, 48, 30, 1), 0 2px 8px #000;
+  transform: translate(-50%, -6px) scale(0.9);
+}
+#beat-grade[data-grade="perfect"] {
+  color: var(--paper);
+  font-size: 14px;
+  text-shadow: 0 0 12px rgba(224, 48, 30, 1), 0 2px 8px #000;
+}
+#beat-grade[data-grade="late"] { color: rgba(242, 239, 233, 0.52); }
+#beat-grade.show { animation: beat-grade 0.72s ease-out both; }
+@keyframes beat-grade {
+  0% { opacity: 0; transform: translate(-50%, 2px) scale(0.82); }
+  18%, 58% { opacity: 1; transform: translate(-50%, -9px) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -18px) scale(1.04); }
+}
+
+@media (max-width: 700px) {
+  #hud { top: 8px; width: calc(100vw - 18px); padding: 8px 12px 7px 8px; }
+  .hud-vitals { grid-template-columns: 42px minmax(0, 1fr); gap: 7px; }
+  .hud-sigil { width: 40px; height: 40px; }
+  .hud-sigil > span { font-size: 20px; }
+  #hud-scene { font-size: 13px; letter-spacing: 0.13em; }
+  .hud-heading { gap: 6px; }
+  .hud-gauge { grid-template-columns: 18px minmax(0, 1fr) 62px; gap: 5px; }
+  .hud-vein { grid-template-columns: 18px minmax(0, 1fr) 50px 50px; }
+  #hud-xp-value { display: none; }
+  #hud-meta, #hud-boons { margin-left: 49px; overflow: hidden; }
+  #hud-boons { text-overflow: ellipsis; }
+  #boss-hud { top: 112px; width: calc(100vw - 24px); }
+  .boss-heading { grid-template-columns: 74px 1fr 38px; gap: 5px; }
+  .boss-heading small { font-size: 7px; }
+  .boss-heading span { font-size: 14px; letter-spacing: 0.2em; text-indent: 0.2em; }
+  #beat-guide {
+    top: 142px;
+    width: calc(100vw - 18px);
+    grid-template-columns: 75px minmax(150px, 1fr) 65px;
+    gap: 5px;
+  }
+  body.boss-active #beat-guide { top: 190px; }
+  .beat-readout { padding: 5px; }
+  .beat-readout span { display: none; }
+  .beat-readout strong { grid-column: 1 / -1; font-size: 16px; }
+  .beat-readout small { overflow: hidden; font-size: 6px; text-overflow: ellipsis; white-space: nowrap; }
+}
+
+/* -------------------------------------------------- 精简常驻 HUD
+ * 常驻区只回答三个问题：我在哪、还能挨几下、朱脉离下一次写入还有多远。
+ * 数字报表、教学句与重复标签留在菜单/事件提示，不占战斗画面。 */
+#hud {
+  top: 18px;
+  width: min(520px, calc(100vw - 32px));
+  padding: 12px 18px 12px 12px;
+  background:
+    linear-gradient(100deg, rgba(224, 48, 30, 0.13), transparent 24%),
+    linear-gradient(90deg, rgba(5, 5, 5, 0.94), rgba(10, 10, 10, 0.68));
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.3), inset 0 1px rgba(242, 239, 233, 0.12);
+  clip-path: polygon(0 0, calc(100% - 20px) 0, 100% 20px, 100% 100%, 15px 100%, 0 calc(100% - 15px));
+  backdrop-filter: blur(5px);
+}
+#hud::before { left: 70px; right: 20px; }
+#hud::after { width: 124px; }
+.hud-vitals {
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 13px;
+}
+.hud-sigil {
+  width: 48px;
+  height: 48px;
+  background: rgba(224, 48, 30, 0.1);
+  transform: rotate(45deg) scale(0.82);
+}
+.hud-sigil > span { font-size: 25px; }
+.hud-stack { display: grid; gap: 7px; }
+.hud-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0;
+}
+#hud-scene {
+  flex: 1;
+  font-size: 21px;
+  letter-spacing: 0.15em;
+}
+#hud-level,
+#hud-points {
+  color: rgba(242, 239, 233, 0.68);
+  font: 800 13px/1 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+#hud-level { color: var(--red); }
+#hud-points { display: none; font-style: normal; }
+#hud.has-points #hud-points {
+  display: inline;
+  color: var(--paper);
+  text-shadow: 0 0 10px rgba(224, 48, 30, 0.9);
+  animation: points-ready 1.15s ease-in-out infinite alternate;
+}
+.hud-gauge,
+.hud-vein {
+  display: block;
+  min-width: 0;
+  margin: 0;
+}
+.hud-gauge + .hud-gauge { margin-top: 0; }
+#hud-bar {
+  height: 15px;
+  transform: skewX(-10deg);
+  background: rgba(242, 239, 233, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(242, 239, 233, 0.11), 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+#hud-xp {
+  height: 6px;
+  transform: skewX(-10deg);
+  background: rgba(224, 48, 30, 0.16);
+}
+#hud-bar > i {
+  background: linear-gradient(90deg, rgba(242, 239, 233, 0.72), var(--paper));
+  box-shadow: 0 0 14px rgba(242, 239, 233, 0.35);
+}
+#hud-xp > i { box-shadow: 0 0 12px rgba(224, 48, 30, 0.82); }
+#hud-meta,
+#hud-boons,
+#hud-hp,
+#hud-xp-value,
+#hud-chapter,
+#hud-state,
+.hud-token { display: none !important; }
+#hud-xp-pop {
+  right: 18px;
+  bottom: -28px;
+  font: 900 15px/1 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.08em;
+}
+#hud-xp-pop.level-up { font-size: 17px; }
+
+/* Boss 同样做减法：名字、血条、下一招命拍。 */
+#boss-hud {
+  top: 116px;
+  width: min(720px, calc(100vw - 48px));
+  padding: 0;
+}
+.boss-heading {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+.boss-heading small,
+.boss-heading b { display: none; }
+.boss-heading span {
+  font-size: 23px;
+  letter-spacing: 0.28em;
+  text-indent: 0.28em;
+}
+#boss-bar { height: 12px; }
+.boss-cadence {
+  gap: 10px;
+  margin-top: 9px;
+  font: 800 14px/1 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.08em;
+}
+.boss-cadence > i { width: 36px; }
+#boss-move { color: var(--paper); }
+#boss-beat { color: var(--red); }
+
+/* 音游元素收成一条真正的节拍轨道；没有连段时左右读数隐去。 */
+#beat-guide {
+  top: auto;
+  bottom: 28px;
+  width: min(620px, calc(100vw - 28px));
+  height: 52px;
+  grid-template-columns: 60px minmax(220px, 1fr) 66px;
+  gap: 10px;
+  transition: opacity 0.28s ease;
+}
+body.boss-active #beat-guide { top: auto; }
+.beat-readout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: none;
+  border: 0;
+  clip-path: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+#beat-guide.chain-linked .beat-readout { opacity: 1; }
+.beat-readout span,
+.beat-readout small { display: none; }
+.beat-readout strong {
+  color: var(--paper);
+  font: 900 24px/1 "Cascadia Mono", "Consolas", monospace;
+  text-shadow: 0 0 12px rgba(224, 48, 30, 0.9), 0 2px 8px #000;
+}
+.beat-readout-sync strong { color: var(--red); }
+.beat-lane {
+  height: 44px;
+  background: linear-gradient(90deg, transparent, rgba(10, 10, 10, 0.66) 12% 88%, transparent);
+}
+#beat-track { height: 4px; }
+#beat-ring {
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+}
+#beat-grade {
+  top: -13px;
+  font-size: 16px;
+}
+#beat-grade[data-grade="perfect"] { font-size: 19px; }
+
+#hud-center { gap: 10px; }
+#hud-center span {
+  padding: 6px 16px;
+  font: 800 14px/1.35 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.08em;
+}
+
+@media (max-width: 700px) {
+  #hud {
+    top: 8px;
+    width: calc(100vw - 16px);
+    padding: 10px 12px 10px 9px;
+  }
+  .hud-vitals { grid-template-columns: 44px minmax(0, 1fr); gap: 9px; }
+  .hud-sigil { width: 41px; height: 41px; }
+  .hud-sigil > span { font-size: 22px; }
+  .hud-stack { gap: 6px; }
+  #hud-scene { font-size: 18px; letter-spacing: 0.09em; }
+  #hud-level, #hud-points { font-size: 12px; }
+  #hud-bar { height: 13px; }
+  #boss-hud { top: 96px; width: calc(100vw - 28px); }
+  .boss-heading span { font-size: 19px; }
+  .boss-cadence { font-size: 12px; }
+  #beat-guide {
+    bottom: 18px;
+    width: calc(100vw - 14px);
+    grid-template-columns: 48px minmax(150px, 1fr) 54px;
+    gap: 4px;
+  }
+  .beat-readout strong { font-size: 19px; }
+}
 
 /* ------------------------------------------------------------ 提示 */
 #hint {
@@ -177,6 +887,175 @@ html, body {
 }
 #hint strong { font-size: 12px; color: var(--paper); letter-spacing: 0.04em; }
 #hint.hidden { display: none; }
+
+/* --------------------------------------------------------- 技能演奏
+ * H 展开的是正式输入说明，不是开发期右侧按钮栏。输入浮层只在实际演奏和
+ * 组合反馈的短时间内出现，避免常驻 HUD 又堆回数据面板。 */
+#combo-guide {
+  position: absolute;
+  z-index: 26;
+  top: 50%;
+  left: 50%;
+  width: min(860px, calc(100vw - 36px));
+  padding: 20px 22px 16px;
+  color: var(--paper);
+  border: 1px solid rgba(242, 239, 233, 0.2);
+  border-left: 5px solid var(--red);
+  background:
+    radial-gradient(circle at 18% 18%, rgba(224, 48, 30, 0.15), transparent 34%),
+    rgba(8, 8, 8, 0.92);
+  box-shadow: 16px 18px 0 rgba(224, 48, 30, 0.12), 0 28px 70px rgba(0, 0, 0, 0.48);
+  clip-path: polygon(0 0, calc(100% - 28px) 0, 100% 28px, 100% 100%, 20px 100%, 0 calc(100% - 20px));
+  transform: translate(-50%, -50%);
+  backdrop-filter: blur(10px);
+}
+#combo-guide.hidden { display: none; }
+#combo-guide header {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: baseline;
+  gap: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(242, 239, 233, 0.12);
+}
+#combo-guide header > span {
+  color: var(--red);
+  font: 800 10px/1 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.22em;
+}
+#combo-guide header > strong {
+  font: 800 24px/1 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.22em;
+}
+#combo-guide header > small {
+  color: rgba(242, 239, 233, 0.52);
+  font-size: 10px;
+}
+#combo-guide > p {
+  margin: 12px 0 15px;
+  color: rgba(242, 239, 233, 0.62);
+  font-size: 12px;
+  line-height: 1.6;
+}
+#combo-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 14px;
+  max-height: min(62vh, 620px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.combo-group {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+.combo-group > h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 6px 8px 5px;
+  color: var(--red);
+  background: rgba(8, 8, 8, 0.96);
+  border-bottom: 1px solid rgba(224, 48, 30, 0.34);
+  font: 800 10px/1 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.18em;
+}
+.combo-row {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 11px;
+  border: 1px solid rgba(242, 239, 233, 0.12);
+  background: rgba(242, 239, 233, 0.035);
+}
+.combo-row > kbd {
+  padding: 5px 7px;
+  border-color: rgba(224, 48, 30, 0.6);
+  border-radius: 0;
+  color: var(--paper);
+  background: rgba(224, 48, 30, 0.1);
+  font: 800 14px/1 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.12em;
+}
+.combo-row > span { display: grid; gap: 3px; min-width: 0; }
+.combo-row strong { font: 750 13px/1.2 "Segoe UI", system-ui, sans-serif; }
+.combo-row small { color: rgba(242, 239, 233, 0.48); font-size: 10px; }
+.combo-row[data-status="locked"] { opacity: 0.34; }
+.combo-row[data-status="cooldown"] { opacity: 0.62; }
+.combo-row[data-status="ready"] { border-left: 2px solid var(--red); }
+.combo-row[data-rarity="rare"] {
+  border-color: rgba(255, 194, 40, 0.24);
+  background: linear-gradient(100deg, rgba(255, 194, 40, 0.075), rgba(242, 239, 233, 0.025));
+}
+.combo-row[data-rarity="rare"] > kbd {
+  border-color: rgba(255, 194, 40, 0.62);
+  color: #ffe7a0;
+  background: rgba(255, 194, 40, 0.09);
+}
+#combo-guide footer {
+  margin-top: 13px;
+  color: rgba(242, 239, 233, 0.42);
+  font-size: 10px;
+  text-align: right;
+}
+
+#combo-input {
+  position: absolute;
+  z-index: 24;
+  left: 50%;
+  bottom: 94px;
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: baseline;
+  gap: 3px 12px;
+  min-width: 230px;
+  padding: 9px 15px 10px;
+  border-left: 4px solid var(--red);
+  color: var(--paper);
+  background: rgba(8, 8, 8, 0.84);
+  box-shadow: 8px 8px 0 rgba(224, 48, 30, 0.12);
+  opacity: 0;
+  transform: translate(-50%, 12px);
+  transition: opacity 0.14s, transform 0.14s;
+  pointer-events: none;
+}
+#combo-input.active {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+#combo-input > small {
+  color: var(--red);
+  font: 800 9px/1 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.2em;
+}
+#combo-sequence {
+  justify-self: end;
+  font: 900 21px/1 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.16em;
+}
+#combo-readout {
+  grid-column: 1 / -1;
+  color: rgba(242, 239, 233, 0.62);
+  font-size: 11px;
+}
+#combo-input[data-state="match"] #combo-sequence,
+#combo-input[data-state="success"] #combo-sequence { color: var(--red); }
+#combo-input[data-state="fail"] { border-left-color: rgba(242, 239, 233, 0.55); }
+#combo-input.flash { transform: translate(-50%, -4px); }
+
+@media (max-width: 700px) {
+  #combo-guide { padding: 16px 14px 13px; }
+  #combo-guide header { grid-template-columns: 1fr auto; }
+  #combo-guide header > span { display: none; }
+  #combo-guide header > strong { font-size: 20px; }
+  #combo-list { grid-template-columns: 1fr; max-height: 58vh; overflow-y: auto; }
+  #combo-input { bottom: 76px; min-width: 210px; }
+}
 
 kbd {
   display: inline-block;
@@ -203,6 +1082,170 @@ kbd {
 }
 #loading.done { opacity: 0; pointer-events: none; }
 #loading.error { color: var(--red); letter-spacing: 0; }
+
+/* ------------------------------------------------------ tutorial popup */
+.tutorial-popup {
+  --tutorial-delay: 0.16s;
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  outline: 0;
+  isolation: isolate;
+}
+.tutorial-popup.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+.tutorial-popup.is-closing {
+  visibility: visible;
+  pointer-events: none;
+  transition: opacity 0.18s ease-out;
+}
+.tutorial-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: rgba(0, 0, 0, 0.70);
+  opacity: 0;
+  cursor: pointer;
+}
+.tutorial-popup.is-open .tutorial-backdrop {
+  animation: tutorial-backdrop-in 0.22s ease-out forwards;
+}
+.tutorial-card {
+  position: relative;
+  z-index: 1;
+  width: min(1000px, 92vw);
+  max-height: min(88vh, 760px);
+  display: grid;
+  place-items: center;
+  transform: scale(0.82);
+  opacity: 0;
+  pointer-events: auto;
+  user-select: none;
+  filter: drop-shadow(0 24px 30px rgba(0, 0, 0, 0.48));
+  will-change: transform, opacity;
+}
+.tutorial-popup.is-open .tutorial-card {
+  animation: tutorial-card-in 0.44s cubic-bezier(0.16, 0.88, 0.24, 1.10)
+    var(--tutorial-delay) both;
+}
+.tutorial-card img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: min(88vh, 760px);
+  object-fit: contain;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+body.tutorial-open #hud,
+body.tutorial-open #hud-center,
+body.tutorial-open #beat-guide,
+body.tutorial-open #boss-hud,
+body.tutorial-open #combo-input,
+body.tutorial-open #touch {
+  opacity: 0;
+  pointer-events: none;
+}
+@keyframes tutorial-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes tutorial-card-in {
+  0% { opacity: 0; transform: scale(0.82); }
+  64% { opacity: 1; transform: scale(1.025); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@media (max-width: 700px) {
+  .tutorial-card { width: 96vw; max-height: 88vh; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tutorial-popup.is-open .tutorial-card,
+  .tutorial-popup.is-open .tutorial-backdrop {
+    animation-duration: 0.01ms;
+    animation-delay: 0s;
+  }
+}
+
+/* ------------------------------------------------------- 关卡 Shader 转场
+ * 独立 canvas 跨过旧场景 dispose / 新场景 build 的空档；五个章节效果各自运行
+ * 原始 ShaderToy 算法，显示尺寸由各 shader 的光线步进成本分别控制。 */
+#level-transition {
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  display: none;
+  overflow: hidden;
+  pointer-events: none;
+}
+#level-transition.on { display: block; }
+#level-transition canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: auto;
+  will-change: opacity;
+}
+#level-transition .transition-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  justify-items: center;
+  min-width: min(520px, calc(100vw - 48px));
+  padding: 18px 28px 16px;
+  color: var(--paper);
+  text-align: center;
+  text-shadow: 0 2px 14px #000;
+  transform: translate(-50%, -50%);
+  will-change: opacity;
+}
+#level-transition .transition-card > span {
+  color: var(--red);
+  font: 700 10px/1.2 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.28em;
+  text-indent: 0.28em;
+}
+#level-transition .transition-card > strong {
+  margin-top: 7px;
+  font: 800 clamp(25px, 4vw, 48px)/1.05 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.12em;
+  text-indent: 0.12em;
+}
+#level-transition .transition-card > i {
+  width: min(260px, 58vw);
+  height: 2px;
+  margin: 14px 0 10px;
+  background: linear-gradient(90deg, transparent, var(--red) 22%, var(--paper) 50%, var(--red) 78%, transparent);
+  animation: transition-scan 0.9s ease-in-out infinite alternate;
+}
+#level-transition .transition-card > small {
+  color: rgba(242, 239, 233, 0.66);
+  font: 10px/1.3 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.16em;
+}
+#level-transition.holding .transition-card > small::after {
+  content: " ·";
+  animation: transition-dots 0.9s steps(3, end) infinite;
+}
+@keyframes transition-scan {
+  from { opacity: 0.42; transform: scaleX(0.52); }
+  to { opacity: 1; transform: scaleX(1); }
+}
+@keyframes transition-dots {
+  0% { content: " ·"; }
+  50% { content: " · ·"; }
+  100% { content: " · · ·"; }
+}
 
 /* -------------------------------------------------------- 触屏摇杆 */
 #touch { position: absolute; inset: 0; pointer-events: none; display: none; }
@@ -286,6 +1329,13 @@ body.touch #hint { display: none; }
   border-left: 2px solid var(--red);
   background: rgba(10, 10, 10, 0.72);
   backdrop-filter: blur(3px);
+}
+/* 手持武器组在 MOVES 里排第一；固定在滚动区顶部，让收起/拔出按钮始终可见。 */
+#moves section:first-child {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  box-shadow: 0 7px 14px rgba(10, 10, 10, 0.72);
 }
 #moves h4 {
   margin: 0 0 2px;
@@ -413,6 +1463,45 @@ body.touch #moves { width: 148px; }
 }
 #ride-hud.ready .ride-dist { display: none; }
 
+/* 从驾驶关进入普通关时保留摩托形态。提示采用场景铭牌而非 HUD 面板，建立镜头
+   期间也保持可读；玩家按 7 后随变形状态自动消失。 */
+#human-restore-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 38px;
+  z-index: 44;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 18px 10px 14px;
+  color: #f3efe7;
+  border: 1px solid rgba(243, 239, 231, 0.48);
+  border-left: 5px solid #e0301e;
+  background: linear-gradient(100deg, rgba(8, 8, 8, 0.94), rgba(8, 8, 8, 0.72));
+  box-shadow: 8px 8px 0 rgba(224, 48, 30, 0.16);
+  opacity: 0;
+  transform: translate(-50%, 12px) skewX(-5deg);
+  transition: opacity 0.25s, transform 0.25s;
+  pointer-events: none;
+}
+
+#human-restore-prompt.on {
+  opacity: 1;
+  transform: translate(-50%, 0) skewX(-5deg);
+}
+
+#human-restore-prompt small {
+  color: rgba(243, 239, 231, 0.58);
+  font: 700 10px/1.2 monospace;
+  letter-spacing: 0.12em;
+}
+
+#human-restore-prompt strong {
+  color: #f3efe7;
+  font: 800 15px/1.2 sans-serif;
+  letter-spacing: 0.08em;
+}
+
 /* 演出期间藏掉所有玩法浮层。镜头已经抬起来在目送摩托远去，画面上还挂着
    血条、里程和速度表，那是把一个分镜降级成了游戏截图 —— 电影里没有仪表盘。
    #ride-fade 不在这条规则里：它就是演出本身。 */
@@ -422,7 +1511,374 @@ body.in-cinematic #ride-hud,
 body.in-cinematic #moves,
 body.in-cinematic #hint,
 body.in-cinematic #debug,
-body.in-cinematic #boss-hud { opacity: 0; transition: opacity 0.35s; }
+body.in-cinematic #boss-hud,
+body.in-cinematic #skill-tree { opacity: 0; transition: opacity 0.35s; }
+/* 节奏条不跟入场演出一起藏。它是踩点的唯一视觉锚，入场结束后如果
+   还被 cinematic 层压着，玩家会以为这条机制根本没接上。 */
+
+/* ---------------------------------------------------- 终章通关大结算
+ * 铺满屏幕。墨底、纸字、朱红标题；分数要大到占住整张脸。
+ * 结算开着时把玩法 HUD 藏掉，免得血条和连击条压在大字上面。 */
+#clearance {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: none;
+  pointer-events: none;
+}
+#clearance.on { display: block; pointer-events: auto; }
+.clearance-veil {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(224, 48, 30, 0.18), transparent 46%),
+    linear-gradient(180deg, rgba(10, 10, 10, 0.42), rgba(10, 10, 10, 0.88) 70%);
+}
+.clearance-copy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  text-shadow: 0 4px 28px rgba(0, 0, 0, 0.92);
+}
+.clearance-copy small {
+  color: rgba(242, 239, 233, 0.62);
+  font: 800 13px/1 "Cascadia Mono", "Consolas", monospace;
+  letter-spacing: 0.46em;
+  text-indent: 0.46em;
+}
+.clearance-copy em {
+  color: var(--red);
+  font: 800 clamp(72px, 14vw, 168px)/0.88 "Songti SC", "SimSun", serif;
+  font-style: normal;
+  letter-spacing: 0.18em;
+  text-indent: 0.18em;
+}
+.clearance-copy strong {
+  margin-top: 4px;
+  color: var(--paper);
+  font: 900 clamp(96px, 22vw, 280px)/0.82 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+}
+.clearance-copy span {
+  max-width: min(92vw, 920px);
+  color: rgba(242, 239, 233, 0.78);
+  font: 700 clamp(13px, 1.7vw, 20px)/1.45 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.16em;
+}
+.clearance-copy i {
+  margin-top: 18px;
+  color: rgba(242, 239, 233, 0.46);
+  font: 700 12px/1 "Cascadia Mono", "Consolas", monospace;
+  font-style: normal;
+  letter-spacing: 0.22em;
+}
+body.clearance-open #hud,
+body.clearance-open #hud-center,
+body.clearance-open #beat-guide,
+body.clearance-open #combo-input,
+body.clearance-open #combo-guide,
+body.clearance-open #ride-hud,
+body.clearance-open #boss-hud,
+body.clearance-open #moves,
+body.clearance-open #hint,
+body.clearance-open #skill-tree {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------- 朱脉技能树
+ * 一枝一谱 + 右侧角色与数值。颜色只用墨 / 纸 / 朱红。 */
+#skill-tree {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: none;
+}
+#skill-tree.on { display: block; }
+#skill-tree .st-veil {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 32% 48%, rgba(10, 10, 10, 0.38), rgba(10, 10, 10, 0.9));
+}
+#skill-tree .st-frame {
+  position: absolute;
+  inset: 22px;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 10px;
+  padding: 16px 18px 12px;
+  border: 1px solid rgba(242, 239, 233, 0.16);
+  background:
+    radial-gradient(circle at 28% 42%, rgba(224, 48, 30, 0.08), transparent 38%),
+    rgba(10, 10, 10, 0.9);
+  box-shadow: inset 0 0 0 1px rgba(224, 48, 30, 0.08);
+  backdrop-filter: blur(10px);
+}
+#skill-tree .st-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  letter-spacing: 0.22em;
+}
+#skill-tree .st-head span {
+  color: var(--red);
+  font: 700 11px/1 "Cascadia Mono", Consolas, monospace;
+}
+#skill-tree .st-head strong {
+  font: 800 22px/1 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.28em;
+}
+#skill-tree .st-head small {
+  margin-left: auto;
+  color: rgba(242, 239, 233, 0.42);
+  font: 10px/1 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.16em;
+}
+#skill-tree .st-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 16px;
+  min-height: 0;
+}
+#skill-tree .st-stage {
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid rgba(242, 239, 233, 0.08);
+  background: radial-gradient(circle at 50% 50%, rgba(224, 48, 30, 0.08), transparent 45%);
+}
+#skill-tree .st-map {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+#skill-tree .st-orbit {
+  fill: none;
+  stroke: rgba(242, 239, 233, 0.08);
+  stroke-width: 1;
+}
+#skill-tree .st-orbit.faint { stroke: rgba(242, 239, 233, 0.04); }
+#skill-tree .st-edges line {
+  stroke: rgba(242, 239, 233, 0.16);
+  stroke-width: 1.5;
+}
+#skill-tree .st-edges line.faint { stroke: rgba(242, 239, 233, 0.06); }
+#skill-tree .st-edges line.ready { stroke: rgba(224, 48, 30, 0.5); }
+#skill-tree .st-edges line.owned { stroke: var(--red); stroke-width: 2; }
+#skill-tree .st-branch {
+  fill: rgba(242, 239, 233, 0.38);
+  font: 700 12px/1 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.28em;
+  pointer-events: none;
+}
+#skill-tree .st-origin { cursor: pointer; }
+#skill-tree .st-origin circle:first-child {
+  fill: rgba(10, 10, 10, 0.9);
+  stroke: var(--red);
+  stroke-width: 1.6;
+}
+#skill-tree .st-origin circle:nth-child(2) {
+  fill: none;
+  stroke: rgba(242, 239, 233, 0.28);
+  stroke-width: 1;
+}
+#skill-tree .st-origin text {
+  fill: var(--paper);
+  font: 700 13px/1 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.2em;
+}
+#skill-tree .st-origin .st-sub {
+  fill: var(--red);
+  font: 700 10px/1 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.18em;
+}
+#skill-tree .st-node { cursor: pointer; }
+#skill-tree .st-ring {
+  fill: rgba(10, 10, 10, 0.86);
+  stroke: rgba(242, 239, 233, 0.18);
+  stroke-width: 1.2;
+}
+#skill-tree .st-core { fill: rgba(242, 239, 233, 0.08); }
+#skill-tree .st-glyph {
+  fill: rgba(242, 239, 233, 0.55);
+  font: 700 12px/1 "Songti SC", "SimSun", serif;
+  pointer-events: none;
+}
+#skill-tree .st-caption {
+  fill: rgba(242, 239, 233, 0.42);
+  font: 700 11px/1 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.14em;
+  pointer-events: none;
+}
+#skill-tree .st-node.ready .st-ring { stroke: var(--red); }
+#skill-tree .st-node.ready .st-core { fill: rgba(224, 48, 30, 0.22); }
+#skill-tree .st-node.owned .st-ring { stroke: var(--red); stroke-width: 2; }
+#skill-tree .st-node.owned .st-core { fill: var(--red); }
+#skill-tree .st-node.owned .st-glyph { fill: var(--paper); }
+#skill-tree .st-node.owned .st-caption { fill: var(--paper); }
+#skill-tree .st-node.locked { opacity: 0.38; }
+#skill-tree .st-node.focus .st-ring {
+  stroke: var(--paper);
+  filter: drop-shadow(0 0 8px rgba(224, 48, 30, 0.55));
+}
+#skill-tree .st-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 8px;
+  align-content: start;
+  height: 100%;
+  overflow: auto;
+  padding: 16px;
+}
+#skill-tree .st-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid rgba(242, 239, 233, 0.12);
+  background: rgba(10, 10, 10, 0.55);
+  color: var(--paper);
+  cursor: pointer;
+  text-align: left;
+}
+#skill-tree .st-item b {
+  font: 700 13px/1.2 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.12em;
+}
+#skill-tree .st-item span {
+  color: rgba(242, 239, 233, 0.42);
+  font: 10px/1 "Cascadia Mono", Consolas, monospace;
+}
+#skill-tree .st-item.ready { border-color: rgba(224, 48, 30, 0.55); }
+#skill-tree .st-item.owned { border-color: var(--red); background: rgba(224, 48, 30, 0.14); }
+#skill-tree .st-item.locked { opacity: 0.45; }
+#skill-tree .st-item.focus { outline: 1px solid var(--paper); }
+#skill-tree .st-empty {
+  color: rgba(242, 239, 233, 0.42);
+  font-size: 13px;
+}
+#skill-tree .st-dossier {
+  display: grid;
+  grid-template-rows: 300px auto;
+  min-height: 0;
+  border: 1px solid rgba(242, 239, 233, 0.12);
+  background: rgba(10, 10, 10, 0.55);
+}
+#skill-tree .st-portrait {
+  position: relative;
+  min-height: 300px;
+  background:
+    radial-gradient(circle at 50% 78%, rgba(224, 48, 30, 0.18), transparent 42%),
+    linear-gradient(180deg, rgba(242, 239, 233, 0.04), transparent 40%);
+}
+#skill-tree .st-portrait canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+#skill-tree .st-portrait em {
+  position: absolute;
+  left: 14px;
+  bottom: 12px;
+  color: var(--red);
+  font: 800 18px/1 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.36em;
+  font-style: normal;
+}
+#skill-tree .st-card {
+  padding: 16px 16px 14px;
+  border-top: 1px solid rgba(242, 239, 233, 0.1);
+}
+#skill-tree .st-card-kicker {
+  color: var(--red);
+  font: 700 10px/1 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.28em;
+}
+#skill-tree .st-card h3 {
+  margin: 8px 0 8px;
+  font: 800 26px/1 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.16em;
+}
+#skill-tree .st-card p {
+  min-height: 48px;
+  margin: 0 0 10px;
+  color: rgba(242, 239, 233, 0.72);
+  font-size: 12px;
+  line-height: 1.65;
+}
+#skill-tree .st-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 10px;
+  margin: 0 0 12px;
+}
+#skill-tree .st-stats div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(242, 239, 233, 0.08);
+}
+#skill-tree .st-stats dt {
+  color: rgba(242, 239, 233, 0.38);
+  font: 700 10px/1 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.16em;
+}
+#skill-tree .st-stats dd {
+  margin: 0;
+  color: var(--paper);
+  font: 700 12px/1 "Songti SC", "SimSun", serif;
+}
+#skill-tree .st-unlock {
+  width: 100%;
+  padding: 8px 0;
+  border: 1px solid var(--red);
+  background: rgba(224, 48, 30, 0.16);
+  color: var(--paper);
+  letter-spacing: 0.18em;
+  cursor: pointer;
+}
+#skill-tree .st-unlock:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+#skill-tree .st-xp {
+  height: 4px;
+  background: rgba(224, 48, 30, 0.16);
+}
+#skill-tree .st-xp > i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--red);
+}
+#skill-tree .st-meta {
+  display: flex;
+  gap: 16px;
+  margin-top: 8px;
+  color: rgba(242, 239, 233, 0.58);
+  font: 11px/1.4 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.08em;
+}
+#skill-tree .st-meta b { color: var(--red); }
+#skill-tree .st-meta em { color: var(--paper); font-style: normal; margin-left: auto; }
+
+@media (max-width: 980px) {
+  #skill-tree .st-body {
+    grid-template-columns: 72px minmax(0, 1fr);
+    grid-template-rows: 1fr auto;
+  }
+  #skill-tree .st-dossier {
+    grid-column: 1 / -1;
+    grid-template-columns: 180px 1fr;
+    grid-template-rows: auto;
+  }
+}
 
 /* Boss 起手预警：画面边缘一圈朱红。
    **是 inset 阴影不是纯色块** —— 纯色块会盖住画面中央（正是要看 Boss 的地方），
@@ -437,15 +1893,14 @@ body.in-cinematic #boss-hud { opacity: 0; transition: opacity 0.35s; }
   box-shadow: inset 0 0 190px 42px rgba(224, 48, 30, 0.85);
 }
 
-/* 驾驶关离场演出的黑场。**必须盖在所有东西之上** —— 包括 HUD 和速度表，
-   演出开始后那些信息就不该再读了。z-index 比 #ride-hud(12) 和
-   #loading 都高，display 由 rideoutro.js 控制。 */
+/* 驾驶离场仍用这个节点保持旧的演出状态机，但实际遮罩已交给
+   #level-transition。背景必须透明，避免 Shader 下方又压一层死黑。 */
 #ride-fade {
   position: absolute;
   inset: 0;
   z-index: 40;
   display: none;
-  background: #000;
+  background: transparent;
   opacity: 0;
   pointer-events: none;
 }
@@ -454,6 +1909,8 @@ body.in-cinematic #boss-hud { opacity: 0; transition: opacity 0.35s; }
   #ride-hud { min-width: min(330px, calc(100vw - 36px)); bottom: 16px; }
   #ride-hud strong { font-size: 36px; }
   #ride-hud [data-ride-state] { font-size: 10px; }
+  #human-restore-prompt { bottom: 22px; gap: 10px; }
+  #human-restore-prompt small { display: none; }
 }
 
 /* 驾驶场不把开发期的招式表和长帮助盖在公路上；战斗场离开后自动恢复。 */

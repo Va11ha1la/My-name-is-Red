@@ -82,6 +82,13 @@ function makeMaterials() {
       color: RED, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending,
       depthWrite: false, fog: false,
     }),
+    laserCore: new THREE.MeshBasicMaterial({
+      color: 0xffd8cf, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending,
+      /* The hot core must remain visible across the face for the first few
+         metres. Otherwise the model occludes the muzzle segment and a correct
+         eye-origin beam still reads as if it started in the chest. */
+      depthTest: false, depthWrite: false, fog: false, toneMapped: false,
+    }),
     shell: new THREE.MeshBasicMaterial({ color: PAPER, fog: false }),
     shellCore: new THREE.MeshBasicMaterial({ color: RED, fog: false }),
     speedLine: new THREE.MeshBasicMaterial({
@@ -107,6 +114,13 @@ function makeGeometries() {
 export function buildInfernalHighway(threeScene, options = {}) {
   const qualityName = QUALITY[options.quality] ? options.quality : "high";
   const quality = QUALITY[qualityName];
+  /* Each campaign ride tightens the road-devourer's screen pressure. The free
+     scene stays between chapter one and two so direct testing is representative. */
+  const monsterDistance = ({ l3: 70, l6: 64, l8: 58 })[options.encounterId] ?? 64;
+  /* Paired with HighwayMonster's 0.76 horizontal compression: runtime bounds
+     now keep the road-facing mesh outside the outer guard rail while the eye
+     stays inside the right third of the frame at both low and full speed. */
+  const monsterSideOffset = 44;
   const group = new THREE.Group();
   group.name = "infernal-highway";
   threeScene.add(group);
@@ -172,12 +186,12 @@ export function buildInfernalHighway(threeScene, options = {}) {
   layer("gate-cap", geometries.box, materials.bone, maxSegments);
   layer("gear", geometries.gear, materials.red, maxSegments * 2);
 
-  function writeBridgeMatrix(slot, instanceIndex, anchor, roll = 0) {
+  function writeBridgeMatrix(slot, instanceIndex, anchor, roll = 0, lateral = 0) {
     const cos = Math.cos(anchor.yaw);
     const sin = Math.sin(anchor.yaw);
     const rollCos = Math.cos(roll);
     const rollSin = Math.sin(roll);
-    const rolledX = anchor.localX * rollCos - anchor.localY * rollSin;
+    const rolledX = anchor.localX * rollCos - anchor.localY * rollSin + lateral;
     const rolledY = anchor.localX * rollSin + anchor.localY * rollCos;
     dummy.position.set(
       anchor.poseX + rolledX * cos + anchor.localZ * sin,
@@ -262,10 +276,67 @@ export function buildInfernalHighway(threeScene, options = {}) {
       const variant = hash01(index * 92821 + 71);
 
       // 主路：纸白承重板、墨色机械腹、红色边界。纵向永远不建真实大地图。
-      put("road-under", pose, { x: 0, y: -0.72, z: 0 }, { x: ROAD_WIDTH + 1.8, y: 1.45, z: SEGMENT_LENGTH + 0.8 });
-      put("road-deck", pose, { x: 0, y: -0.18, z: 0 }, { x: ROAD_WIDTH, y: 0.42, z: SEGMENT_LENGTH + 0.65 });
+      // Thin armor deck over an exposed mechanical suspension frame.
+      put("road-under", pose, { x: 0, y: -0.5, z: 0 }, { x: ROAD_WIDTH + 1.35, y: 0.28, z: SEGMENT_LENGTH - 0.12 });
+      put("road-deck", pose, { x: 0, y: -0.16, z: 0 }, { x: ROAD_WIDTH, y: 0.36, z: SEGMENT_LENGTH - 0.16 });
+      for (const spineX of [-4.25, 0, 4.25]) {
+        put("bridge-spine", pose, { x: spineX, y: -0.82, z: 0 }, { x: 0.34, y: 0.72, z: SEGMENT_LENGTH - 0.25 });
+      }
+      for (let beam = 0; beam < 4; beam += 1) {
+        const beamZ = -9 + beam * 6;
+        put("bridge-crossbeam", pose, { x: 0, y: -0.76, z: beamZ }, { x: ROAD_WIDTH + 2.6, y: 0.2, z: 0.34 });
+        for (const side of [-1, 1]) {
+          put(
+            "bridge-truss",
+            pose,
+            { x: side * (ROAD_HALF + 0.56), y: -0.98, z: beamZ },
+            { x: 0.16, y: 0.2, z: 6.25 },
+            { x: (beam % 2 === 0 ? 1 : -1) * 0.2 }
+          );
+        }
+      }
+
+      // Sagging main cables and vertical hangers meet the tall gates every 72 m.
       for (const side of [-1, 1]) {
-        put("shoulder", pose, { x: side * (ROAD_HALF + 0.72), y: -0.02, z: 0 }, { x: 1.35, y: 0.24, z: SEGMENT_LENGTH + 0.5 });
+        for (let cable = 0; cable < 4; cable += 1) {
+          const z0 = -12 + cable * 6;
+          const z1 = z0 + 6;
+          const y0 = cableHeightAt(z + z0);
+          const y1 = cableHeightAt(z + z1);
+          const dy = y1 - y0;
+          put(
+            "bridge-cable",
+            pose,
+            { x: side * (ROAD_HALF + 1.42), y: (y0 + y1) * 0.5, z: (z0 + z1) * 0.5 },
+            { x: 0.14, y: 0.14, z: Math.hypot(6, dy) },
+            { x: -Math.atan2(dy, 6) }
+          );
+
+          const hangerZ = z0 + 3;
+          const cableY = cableHeightAt(z + hangerZ);
+          const hangerBottom = 0.82;
+          put(
+            "bridge-hanger",
+            pose,
+            { x: side * (ROAD_HALF + 1.42), y: (hangerBottom + cableY) * 0.5, z: hangerZ },
+            { x: 0.055, y: Math.max(0.12, cableY - hangerBottom), z: 0.055 }
+          );
+        }
+      }
+      for (const side of [-1, 1]) {
+        if (propLayer) {
+          const chainZ = -1.5;
+          const chainTop = cableHeightAt(z + chainZ);
+          propLayer.anchor(
+            "chain",
+            pose,
+            { x: side * (ROAD_HALF + 1.42), y: 0.82, z: chainZ },
+            Math.max(1, chainTop - 0.82),
+            index * 0.57 + (side > 0 ? 1.4 : 0),
+            { swing: side, bridgeChain: true }
+          );
+        }
+        put("shoulder", pose, { x: side * (ROAD_HALF + 0.72), y: -0.02, z: 0 }, { x: 1.35, y: 0.24, z: SEGMENT_LENGTH - 0.18 });
         put("red-edge", pose, { x: side * (ROAD_HALF - 0.42), y: 0.055, z: 0 }, { x: 0.27, y: 0.075, z: SEGMENT_LENGTH - 0.45 });
         put("rail", pose, { x: side * (ROAD_HALF + 1.42), y: 1.05, z: 0 }, { x: 0.18, y: 0.18, z: SEGMENT_LENGTH + 0.4 });
 
@@ -488,12 +559,17 @@ export function buildInfernalHighway(threeScene, options = {}) {
   group.add(hazardGroup);
   const laserBeam = new THREE.Mesh(geometries.beam, materials.laser);
   laserBeam.name = "monster-laser-beam";
+  const laserCore = new THREE.Mesh(geometries.beam, materials.laserCore);
+  laserCore.name = "monster-laser-core";
+  laserCore.renderOrder = 14;
   const laserFloor = new THREE.Mesh(geometries.box, materials.laser);
   laserBeam.visible = false;
+  laserCore.visible = false;
   laserFloor.visible = false;
   laserBeam.frustumCulled = false;
+  laserCore.frustumCulled = false;
   laserFloor.frustumCulled = false;
-  hazardGroup.add(laserBeam, laserFloor);
+  hazardGroup.add(laserBeam, laserCore, laserFloor);
 
   const shells = Array.from({ length: 8 }, (_, index) => {
     const node = new THREE.Group();
@@ -595,6 +671,51 @@ export function buildInfernalHighway(threeScene, options = {}) {
 
   rebuild(0);
   let smoothedSpeed = 0;
+  let bridgeTime = 0;
+  const bridgeMotion = {
+    roll: 0,
+    velocity: 0,
+    chainRoll: 0,
+    chainVelocity: 0,
+  };
+
+  function updateBridgeMotion(position, dt, speed, controlState = null) {
+    bridgeTime += dt;
+    const steer = THREE.MathUtils.clamp(controlState?.steer ?? 0, -1, 1);
+    const speed01 = THREE.MathUtils.clamp(Math.abs(speed) / (1000 / 3.6), 0, 1);
+    // The deck dips slightly toward the loaded side. At full speed the maximum
+    // travel is a little over three degrees, with an under-damped return.
+    const motionAuthority = THREE.MathUtils.clamp(Math.abs(speed) / 20, 0, 1);
+    const targetRoll = -steer * motionAuthority * (0.012 + speed01 * 0.047);
+    const deckAcceleration = (targetRoll - bridgeMotion.roll) * 31 - bridgeMotion.velocity * 5.4;
+    bridgeMotion.velocity += deckAcceleration * dt;
+    bridgeMotion.roll += bridgeMotion.velocity * dt;
+    bridgeMotion.roll = THREE.MathUtils.clamp(bridgeMotion.roll, -0.075, 0.075);
+
+    // Cables are deliberately softer: they follow after the deck and overshoot it.
+    const chainTarget = bridgeMotion.roll * 1.32;
+    const chainAcceleration = (chainTarget - bridgeMotion.chainRoll) * 16 - bridgeMotion.chainVelocity * 3.1;
+    bridgeMotion.chainVelocity += chainAcceleration * dt;
+    bridgeMotion.chainRoll += bridgeMotion.chainVelocity * dt;
+    bridgeMotion.chainRoll = THREE.MathUtils.clamp(bridgeMotion.chainRoll, -0.11, 0.11);
+
+    for (const slot of layers.values()) {
+      if (!slot.sway || slot.anchors.length === 0) continue;
+      for (let i = 0; i < slot.anchors.length; i += 1) {
+        const anchor = slot.anchors[i];
+        const longitudinal = anchor.poseZ + anchor.localZ - position.z;
+        const nearPlayer = Math.exp(-Math.abs(longitudinal) / 82);
+        const propagation = Math.sin(longitudinal * 0.052 - bridgeTime * 2.35);
+        const wake = propagation * bridgeMotion.velocity * (0.08 + speed01 * 0.16);
+        const isCable = slot.mesh.name === "highway-bridge-cable" || slot.mesh.name === "highway-bridge-hanger";
+        const baseRoll = isCable ? bridgeMotion.chainRoll : bridgeMotion.roll;
+        const localRoll = baseRoll * (0.28 + nearPlayer * 0.72) + wake;
+        const lateral = localRoll * (isCable ? 2.8 : 2.1) * (0.45 + nearPlayer * 0.55);
+        writeBridgeMatrix(slot, i, anchor, localRoll, lateral);
+      }
+      slot.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
 
   function resolve(position, bodyRadius = 0.55) {
     const center = roadCenter(position.z);
@@ -633,6 +754,7 @@ export function buildInfernalHighway(threeScene, options = {}) {
     attack.lane = lanes[attack.sequence % lanes.length];
     attack.hit = false;
     laserBeam.visible = true;
+    laserCore.visible = true;
     laserFloor.visible = true;
   }
 
@@ -690,6 +812,7 @@ export function buildInfernalHighway(threeScene, options = {}) {
     attack.timer = 0.75;
     attack.sequence += 1;
     laserBeam.visible = false;
+    laserCore.visible = false;
     laserFloor.visible = false;
   }
 
@@ -736,7 +859,11 @@ export function buildInfernalHighway(threeScene, options = {}) {
       }
       beamEnd.set(targetX, 0.25, targetZ);
       materials.laser.opacity = firing ? 0.92 : 0.2;
-      aimCylinder(laserBeam, beamStart, beamEnd, firing ? 0.5 : 0.1);
+      materials.laserCore.opacity = firing ? 0.92 : 0.38;
+      /* Red halo + pale-hot core make the diagonal eye-to-road path readable
+         even when it points almost down the camera axis at 1000 km/h. */
+      aimCylinder(laserBeam, beamStart, beamEnd, firing ? 0.9 : 0.18);
+      aimCylinder(laserCore, beamStart, beamEnd, firing ? 0.28 : 0.06);
       laserFloor.position.set(roadCenter(current.z + 22) + attack.lane, 0.085, current.z + 22);
       laserFloor.rotation.y = roadYaw(current.z + 22);
       laserFloor.scale.set(firing ? 2.15 : 1.05, 0.05, 88);
@@ -804,14 +931,35 @@ export function buildInfernalHighway(threeScene, options = {}) {
     return 0;
   }
 
-  function update(position, camera, dt = 1 / 60, speed = 0) {
+  function update(position, camera, dt = 1 / 60, speed = 0, controlState = null) {
     const nextCenter = Math.round(position.z / SEGMENT_LENGTH);
     if (nextCenter !== centerSegment) rebuild(nextCenter);
 
     smoothedSpeed += (Math.abs(speed) - smoothedSpeed) * (1 - Math.exp(-3.5 * dt));
+    /* 魔神放在**行进方向的前方**：车朝 +z 开（speed>0）时它在 z+monsterDistance。
+     *
+     * ⚠️ 我曾把这里翻成 −direction，理由是"相机 rotation.y=0 所以看 −z"。
+     * **那个推断是错的**：相机的 rotation.z=π 把朝向整个翻了 180°，
+     * 实际视线朝 +z。翻转之后魔神跑到了相机背后。
+     *
+     * 而当时的探针**没能拦住这个错**，因为它只读 `Vector3.project()` 的
+     * NDC —— 相机背后的点 w<0，投影出来是镜像后的垃圾值，正好落在
+     * (−0.17, 0.49)「画面正中」。判据必须先确认点在相机**前方**
+     * （视线方向点积 > 0）再谈 NDC，否则它会为背后的东西背书。 */
     const direction = speed < -1 ? -1 : 1;
-    const sunZ = position.z + direction * 175;
-    sky.position.set(roadCenter(sunZ) - direction * 24, 36, sunZ);
+    const sunZ = position.z + direction * monsterDistance;
+    /* Rider-camera projection is rolled and pitched: the old y=36 put the eye
+       above NDC 1.2 at both 221 and 1000 km/h. A real attack-frame capture at
+       y=15 still cropped too much of the head; y=10 keeps the eye in the upper
+       half and reveals enough torso to read as a creature instead of sky noise. */
+    const monsterY = 10;
+    const monsterRoadCenter = roadCenter(sunZ);
+    sky.userData.lastRideSpeed = speed;
+    sky.userData.lastMonsterY = monsterY;
+    sky.userData.lastMonsterRoadCenter = monsterRoadCenter;
+    /* This camera is rolled by π, so screen-right is world -X. The negative
+       offset is deliberate: world +X put the creature on the player's left. */
+    sky.position.set(monsterRoadCenter - monsterSideOffset, monsterY, sunZ);
     billboardFaceCamera(camera);
     const pulse = performance.now() * 0.001;
     monster.position.y = Math.sin(pulse * 1.15) * 0.7;
@@ -819,17 +967,23 @@ export function buildInfernalHighway(threeScene, options = {}) {
     pupil.scale.y = 3.25 + Math.sin(pulse * 2.7) * 0.35;
     jaw.rotation.z = Math.sin(pulse * 1.8) * 0.035;
     jaw.position.y = -3.5 - Math.max(0, Math.sin(pulse * 1.8)) * 0.55;
-    monster3d.update(dt);
+    const eyeCharge = attack.mode === "laser-fire" ? 1 : attack.mode === "laser-warn" ? 0.55 : 0;
+    monster3d.update(dt, position, eyeCharge);
 
     ash.position.set(position.x, 0, position.z);
     ash.rotation.y += dt * (0.025 + smoothedSpeed * 0.0015);
     ash.position.y = Math.sin(position.z * 0.006) * 0.5;
     updateSpeedLines(position, dt, speed);
+    updateBridgeMotion(position, dt, speed, controlState);
 
     /* 实物件每帧重算矩阵：钟在摆、链在抽、法轮在转。
        用 smoothedSpeed 而不是瞬时 speed —— 撞击和松油门会让速度突变，
        装饰跟着一顿一顿地抖，读起来像掉帧而不是像风。 */
-    propLayer?.animate(pulse, smoothedSpeed);
+    propLayer?.animate(pulse, smoothedSpeed, {
+      roll: bridgeMotion.chainRoll,
+      velocity: bridgeMotion.chainVelocity,
+      playerZ: position.z,
+    });
   }
 
   /**
@@ -837,7 +991,7 @@ export function buildInfernalHighway(threeScene, options = {}) {
    *
    * ⚠️ 这里**只在贴片当班时**转锚点。原来这一句无条件执行，
    * 真模型接管之后会被整个甩成正对相机的平板 —— 模型有正反面，贴片没有。
-   * 模型自己面朝来路（highway-monster.js 里绕 Y 转 −90°），锚点保持不转。
+   * 模型自己逐帧面朝玩家（highway-monster.js），锚点保持不转。
    */
   function billboardFaceCamera(camera) {
     if (monster3d.ready) return;
@@ -901,4 +1055,24 @@ export function buildInfernalHighway(threeScene, options = {}) {
   };
   console.info(
     `[highway] ${qualityName} · 常驻 ${diagnostics.residentLength}m / 路宽 ${ROAD_WIDTH}m` +
-      ` ·
+      ` · 主体 draw calls ${diagnostics.drawCalls} · 实例上限 ${diagnostics.maxInstances}`
+  );
+
+  return {
+    spec: highwaySpec,
+    group,
+    colliders: [],
+    diagnostics,
+    resolve,
+    groundHeightAt,
+    groundHeightRaw,
+    edgeAnchor,
+    faceCamera,
+    drivingGuide,
+    rideHazards,
+    rideWarning,
+    setSlamHandler,
+    update,
+    dispose,
+  };
+}

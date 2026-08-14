@@ -108,7 +108,7 @@ if (params.has("rackplay")) {
        * 判成"缩放补偿失效"就完全冤枉了代码。第一版判据就是这么错的：
        * 它取样在 inHand:false（背上=折叠），却拿部署态的目标值去比。
        * 尺寸这种量，**取样时刻和参照系必须是同一个状态**。 */
-      run(150, { inHand: true });
+      run(150, { inHand: true, attacking: spec.kind === "melee", glowing: spec.kind === "melee" });
       character.root.updateWorldMatrix(true, true);
       const piece = rack.pieces.get(spec.key);
       /* 沿**武器自身长轴**量，不量世界 AABB。
@@ -134,6 +134,22 @@ if (params.has("rackplay")) {
           ` ${off < 0.10 ? "✓" : "✗ 偏 " + (off * 100).toFixed(0) + "%"}`
       );
       if (off >= 0.10) scaleOk = false;
+      if (spec.kind === "melee") {
+        const edgeEnds = piece.bladeEnds(new THREE.Vector3(), new THREE.Vector3());
+        const edgeOk = piece.bladeGlowMeshes.length > 0
+          && piece.bladeEdgePath?.length >= 2
+          && piece.bladeGlow > 0.9
+          && edgeEnds?.base.distanceTo(edgeEnds.tip) > spec.length * 0.15;
+        say(
+          `  ${spec.label} 单侧刃缘 ${piece.bladeGlowMeshes.length} 段 · ` +
+          `手持亮度 ${piece.bladeGlow.toFixed(2)} ${edgeOk ? "✓" : "✗"}`
+        );
+        if (!edgeOk) scaleOk = false;
+        run(45, { inHand: true, attacking: false, glowing: false });
+        const restsDark = piece.bladeGlow < 0.02;
+        say(`  ${spec.label} 待机刃缘熄灭 ${restsDark ? "✓" : "✗"}`);
+        if (!restsDark) scaleOk = false;
+      }
     }
     say(`${scaleOk ? "✓" : "✗"} 挂上骨骼后的世界长度也对（父链缩放补偿生效）`);
 
@@ -151,14 +167,22 @@ if (params.has("rackplay")) {
     const visibleHands = HAND_WEAPONS.filter((w) => rack.pieces.get(w.key)?.root.visible);
     say(`${visibleHands.length === 1 ? "✓" : "✗"} 同时只有一件手持可见（${visibleHands.map((w) => w.label).join(",")}）`);
 
-    // ── 部署：展开类武器握到手上要展开，收回背上要折起 ──
+    // ── 部署：朱雀戟握持保持折叠，只有攻击过程展开 ──
     rack.selectHand("zhuque");
     run(90, { inHand: false });
     const folded = rack.hand.deployT;
     run(90, { inHand: true });
+    const heldFolded = rack.hand.deployT;
+    character.root.updateWorldMatrix(true, true);
+    const heldMinY = new THREE.Box3().setFromObject(rack.hand.root).min.y;
+    run(90, { inHand: true, attacking: true, glowing: true });
     const opened = rack.hand.deployT;
-    say(`朱雀戟 背上 deploy=${folded.toFixed(2)} · 手上 deploy=${opened.toFixed(2)}`);
-    say(`${folded < 0.05 && opened > 0.95 ? "✓" : "✗"} 展开类武器跟着出鞘状态开合`);
+    say(
+      `朱雀戟 背上 deploy=${folded.toFixed(2)} · 手持=${heldFolded.toFixed(2)}` +
+      ` · 攻击=${opened.toFixed(2)}`
+    );
+    say(`${folded < 0.05 && heldFolded < 0.05 && opened > 0.95 ? "✓" : "✗"} 手持折叠、攻击展开`);
+    say(`${heldMinY > 0.04 ? "✓" : "✗"} 折叠握持离地 ${heldMinY.toFixed(2)}m`);
     say(`${rack.blend > 0.5 ? "✓" : "✗"} 出鞘后挂在手骨（blend=${rack.blend.toFixed(2)}）`);
     say(`${rack.hand.root.parent?.name === rack.handBone.name ? "✓" : "✗"} 父节点是 ${rack.handBone.name}`);
     run(90, { inHand: false });

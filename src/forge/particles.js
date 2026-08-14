@@ -307,8 +307,10 @@ export class ParticleSet {
     this.mesh = new Mesh(geometry, this.material);
     this.mesh.frustumCulled = false;
     this.mesh.name = `Particles:${name}`;
+    this.mesh.visible = false;
     this.geometry = geometry;
     this._dirty = false;
+    this._latestDeath = -Infinity;
   }
 
   get uniforms() {
@@ -379,7 +381,9 @@ export class ParticleSet {
       d.size[s] = Math.max(0.005, (o.size ?? 0.2) * (1 + (Math.random() * 2 - 1) * (o.sizeVar ?? 0.5)));
       d.seed[s] = Math.random();
       d.spin[s] = (o.spin ?? 0) * (Math.random() * 2 - 1);
+      this._latestDeath = Math.max(this._latestDeath, d.spawn[s] + d.life[s]);
     }
+    this.mesh.visible = true;
     this._dirty = true;
   }
 
@@ -392,9 +396,15 @@ export class ParticleSet {
    * 攒到帧末统一上传一次。
    */
   flush() {
-    if (!this._dirty) return;
-    for (const key of Object.keys(FLOATS)) this.attributes[`a${key[0].toUpperCase()}${key.slice(1)}`].needsUpdate = true;
-    this._dirty = false;
+    if (this._dirty) {
+      for (const key of Object.keys(FLOATS)) this.attributes[`a${key[0].toUpperCase()}${key.slice(1)}`].needsUpdate = true;
+      this._dirty = false;
+    }
+    // 死粒子已经由顶点着色器推出裁剪体；寿命全部结束后再把整个 mesh
+    // 隐藏，连空 draw call 和实例顶点提交也一起省掉。
+    if (this.mesh.visible && frame.uTime.value > this._latestDeath + 1e-4) {
+      this.mesh.visible = false;
+    }
   }
 
   /** 活着的粒子数。调试面板用。 */
@@ -410,6 +420,8 @@ export class ParticleSet {
 
   reset() {
     this.data.life.fill(0);
+    this._latestDeath = -Infinity;
+    this.mesh.visible = false;
     this._dirty = true;
   }
 

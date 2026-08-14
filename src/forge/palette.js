@@ -73,6 +73,16 @@ export const PALETTES = {
     hot:   "#ffffff",
   },
 
+  /** 雾：冷白灰。没有红核心，雾靠遮挡和明度，不靠自发光。 */
+  mist: {
+    body:  "#f0eee9",
+    mid:   "#c9c6c0",
+    core:  "#aaa8a2",
+    glow:  "#dedbd4",
+    hot:   "#fffdfa",
+  },
+
+
   /** 淡红瓷：整体粉白偏红，比 bone 更暖。血、丹砂、桃。 */
   porcelain: {
     body:  "#f5dcd6",

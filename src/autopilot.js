@@ -27,33 +27,40 @@ import * as THREE from "three";
  * 一行都不用改。
  */
 
-/**
- * 理想交战距离**占 Boss 起手距离的比例**。
+/* ── 远距交战，而不是贴着起手圈绕 ──
  *
- * ── 为什么是比例不是绝对值 ──
- * 第一版写死 4.3 米。实测两个人稳定在 **9.5 米**外互相看着 ——
- * 因为 Boss 的起手距离是按它自己的锤长反推的（放大后约 7 米），
- * 它走到 7 米就停下站桩，而 autopilot 想去 4.3，两个各自持有一份
- * 「该站多远」的模块叠加出了一个谁也不动的平衡点。
+ * 参考视频里常态构图始终留着一整段「Boss 可以跨过去」的纵深：玩家在前景
+ * 持续跑射，Boss 在中远景蓄势；真正贴脸只发生在突进和命中演出里。
+ * 旧值 0.82 把玩家钉在 Boss 的普通起手距离**里面**（约 5~6m），所以：
+ *   · 画面只有两个人绕一个小圆；
+ *   · Boss 没有可冲的距离；
+ *   · 镜头也只能一直拍同一种中近景。
  *
- * 根子在于**同一个事实存了两份**。现在只有一份：Boss 说了算
- * （`boss.engageRange`），autopilot 按比例贴上去。
- *
- * 0.82 = 站在起手距离**内侧一点**。刻意不是 1.0：
- * 正好卡在边缘的话，Boss 的转向和玩家的环绕会让距离反复穿过阈值，
- * 表现是它起手起到一半又改主意走两步 —— 读起来像犹豫，不像压迫。
- * 站进去一点，交战就是持续的。
- */
-const IDEAL_RATIO = 0.82;
+ * 2.6 倍会把常态距离放到约 15~19m，正好落在程序化冲锋的 17m 上限内。
+ * clamp 防止某个武器尺寸异常时把理想距离一起带飞。 */
+const IDEAL_RATIO = 2.6;
+const IDEAL_MIN = 15;
+const IDEAL_MAX = 19;
 /** Boss 没给起手距离时的兜底（米）。 */
-const IDEAL_FALLBACK = 4.3;
-/** 距离容差。在 IDEAL ± 这个范围内就不推拉了，免得角色一直微微抖动。 */
-const DEAD_ZONE = 0.55;
+const IDEAL_FALLBACK = 16;
+/** 远距跑位不需要在几十厘米内反复纠正，给 1.4m 的呼吸区。 */
+const DEAD_ZONE = 1.4;
 
-/** 玩家不按左右时的自动环绕速度（占满速的比例）。 */
-const DRIFT = 0.34;
-/** 自动环绕每隔多久换一次方向（秒）。 */
-const DRIFT_FLIP = 3.6;
+/* ── 零输入也保持疾跑，但不替玩家掉头 ──
+ *
+ * 实测在 R48 开阔场上，战斗覆盖范围是 **5.5 × 18.2m** —— 一条直线，
+ * 不是一个圆。原因是速度比：
+ *   Boss 追击 2.65 m/s，玩家环绕 0.55×1.9 = 1.04 m/s
+ *   玩家慢 2.5 倍 ⇒ 根本绕不动，只能被推着直线后退
+ *
+ * 参考视频（游戏参考/1.mp4）里两人是**同速横向拉扯**的，那个左右
+ * 拉开又贴近的节奏正是"帅"的来源。所以环绕速度必须够得上 Boss 的追击。
+ * 1.0 会落进 locomotion 的疾跑档（>1.9m/s 起混 run），角色是跑着绕的，
+ * 而不是慢悠悠踱步 —— 这也和视频里的姿态一致。 */
+const DRIFT = 1.0;
+/* 不再定时自动换向。
+ * 左右方向由玩家决定；松手后沿玩家最后选择的方向继续跑，满足“不用一直按”，
+ * 但系统不能自己每隔几秒掉头。那种掉头既违背控制权，也会把镜头来回甩。 */
 
 /**
  * 「太近」的判据：起手期间近于理想距离的这个比例，就坚决后撤。
@@ -69,21 +76,26 @@ const DANGER_RATIO = 0.72;
 export class Autopilot {
   constructor() {
     this.enabled = false;
-    /** 自动环绕的方向：+1 / −1。定时翻转，让走位有变化。 */
+    /** 自动环绕方向：+1 / −1。只由玩家最近一次左右输入改变。 */
     this.drift = 1;
-    this._flipTimer = DRIFT_FLIP;
     this._out = new THREE.Vector2();
     /** 上一帧算出来的意图，调试面板读它 */
     this.intent = new THREE.Vector2();
     /** 玩家有没有在手动干预（HUD 上要区分） */
     this.manual = false;
+    /* 冲锋一旦起手，就把「玩家→Boss」这一条轴锁到挥出结束。
+       Boss 穿过玩家时实时连线会瞬间翻转 180°；继续拿它算切向，角色就会
+       从横跑突然拐成朝镜头跑。镜头也锁同一条轴，二者才是同一个镜头语言。 */
+    this._chargeAxis = new THREE.Vector2(0, 1);
+    this._chargeActive = false;
   }
 
   reset() {
     this.drift = 1;
-    this._flipTimer = DRIFT_FLIP;
     this.intent.set(0, 0);
     this.manual = false;
+    this._chargeAxis.set(0, 1);
+    this._chargeActive = false;
   }
 
   /**
@@ -103,7 +115,7 @@ export class Autopilot {
    * @param dt
    * @param danger   Boss 是否在起手（起手时更倾向拉开距离）
    */
-  compute(player, target, moveYaw, input, dt, danger = false, engageRange = 0) {
+  compute(player, target, moveYaw, input, dt, danger = false, engageRange = 0, combat = null) {
     this.manual = false;
     if (!this.enabled || !target) {
       this.intent.copy(input);
@@ -112,7 +124,9 @@ export class Autopilot {
 
     /* 理想距离**跟着 Boss 走**，不是常量。见 IDEAL_RATIO 的注释 ——
        两个模块各存一份「该站多远」会叠加出一个谁也不动的平衡点。 */
-    const ideal = engageRange > 0 ? engageRange * IDEAL_RATIO : IDEAL_FALLBACK;
+    const ideal = engageRange > 0
+      ? THREE.MathUtils.clamp(engageRange * IDEAL_RATIO, IDEAL_MIN, IDEAL_MAX)
+      : IDEAL_FALLBACK;
     this.ideal = ideal;
 
     const dx = target.x - player.x;
@@ -121,9 +135,20 @@ export class Autopilot {
     // 指向 Boss 的世界向量（单位）
     const toX = dx / dist;
     const toZ = dz / dist;
-    // 环绕方向：指向 Boss 的向量转 90°
-    const orbX = -toZ;
-    const orbZ = toX;
+    const chargePhase = combat?.bossMove === "charge"
+      && (combat?.bossState === "windup" || combat?.bossState === "strike");
+    if (chargePhase && !this._chargeActive) {
+      this._chargeAxis.set(toX, toZ);
+      this._chargeActive = true;
+    } else if (!chargePhase) {
+      this._chargeActive = false;
+    }
+    /* 环绕方向：普通阶段跟实时连线；冲锋阶段跟起手时锁定的攻击轴。
+       这样玩家始终横切冲锋线，不会在 Boss 穿身后突然掉头。 */
+    const tangentX = this._chargeActive ? this._chargeAxis.x : toX;
+    const tangentZ = this._chargeActive ? this._chargeAxis.y : toZ;
+    const orbX = -tangentZ;
+    const orbZ = tangentX;
 
     /* ── 径向分量：维持交战距离 ──
      * 死区内不动，免得角色围着理想距离来回抖。
@@ -134,9 +159,13 @@ export class Autopilot {
       radial = THREE.MathUtils.clamp(err / 2.5, -1, 1);
     }
     if (danger && dist < ideal * DANGER_RATIO) {
-      // 太近又在起手：无论死区，坚决后撤
+      /* 太近又在起手：无论死区，坚决后撤。
+         radial 负 = 后退（正是「太近」的自然读数），所以取更负的那个。 */
       radial = Math.min(radial, -0.75);
     }
+    /* 冲锋段只允许横切攻击线。此时自动后撤不仅会把角色拧向镜头纵深，
+       也会替玩家把直线扑击躲掉；距离维持等收招后再接管。 */
+    if (this._chargeActive) radial = 0;
 
     /* ── 切向分量：玩家的左右输入，没输入就自动环绕 ──
      * 玩家一按左右就完全接管切向 —— 那是他的决策，系统不该抢。 */
@@ -147,29 +176,37 @@ export class Autopilot {
       /* 记住玩家选的方向。松手之后自动环绕接着往同一边走，
          而不是突然反向 —— 反向会让人以为自己按错了。 */
       this.drift = Math.sign(input.x);
-      this._flipTimer = DRIFT_FLIP;
     } else {
-      this._flipTimer -= dt;
-      if (this._flipTimer <= 0) {
-        this.drift *= -1;
-        this._flipTimer = DRIFT_FLIP;
-      }
+      /* 松手后延续玩家最后一次选择，不替玩家擅自反向。 */
       tangent = this.drift * DRIFT;
     }
 
     /* ── 玩家的前后输入仍然有效，但是**叠加**不是覆盖 ──
      * 按 W 会在自动距离维持之上再往前压一点。完全禁掉前后会让想贴脸
-     * 打输出的玩家没法贴 —— 而那是这个游戏「主打爽」的一部分。 */
+     * 打输出的玩家没法贴 —— 而那是这个游戏「主打爽」的一部分。
+     *
+     * input.y 正 = 屏幕前方 = 锁定镜头下的 Boss 方向 = 靠近，
+     * 和 radial 的正号（太远该靠近）同向，所以直接加。 */
     if (Math.abs(input.y) > 0.08) {
       radial += input.y * 0.85;
       this.manual = true;
     }
     radial = THREE.MathUtils.clamp(radial, -1, 1);
 
-    /* 合成世界向量：径向是「远离 Boss」为正（所以取负号朝向它），
-       切向按环绕方向。 */
-    const wx = -toX * radial + orbX * tangent;
-    const wz = -toZ * radial + orbZ * tangent;
+    /* ── 合成世界向量 ──
+     *
+     * radial 的语义是**「差多远」**：正 = 太远（该靠近），负 = 太近（该后退）。
+     * 所以「太远」时要朝 `to`（指向 Boss）走，直接乘正号。
+     *
+     * ⚠️ 第一版写的是 `-toX * radial`，符号反了。实测结果是玩家一路
+     * **倒退着走**（z 从 2.6 退到 4.8），而 Boss 在追 —— 两人距离从
+     * 10 米慢慢收到 8.9，全靠 Boss 走得比玩家退得快，永远到不了理想距离。
+     * 手算复核：dist=10、ideal=5.76 ⇒ radial=+1，而 `-to` 指向背离方向。
+     *
+     * 这类符号错误在画面上**不像 bug**（角色确实在动、镜头确实锁着），
+     * 只有把数字打出来逐帧看才会暴露。 */
+    const wx = toX * radial + orbX * tangent;
+    const wz = toZ * radial + orbZ * tangent;
 
     /* ── 转回相机相对 ──
      * character.update 会用 moveYaw 把意图转到世界系，所以这里要做逆变换。
@@ -177,7 +214,11 @@ export class Autopilot {
      * (sin moveYaw, cos moveYaw)。逆变换就是按 −moveYaw 旋转。 */
     const s = Math.sin(moveYaw);
     const c = Math.cos(moveYaw);
-    const ix = wx * c - wz * s;
+    /* character.update 的右轴是 (-cos, sin)，所以逆变换的 x 必须是
+       dot(world, right) = -wx*cos + wz*sin。
+       旧式少了这个负号：按 A 得到的世界方向经过这里翻成 D，正是
+       “按左反而往右”的根因。 */
+    const ix = -wx * c + wz * s;
     const iy = wx * s + wz * c;
 
     this.intent.set(ix, iy);

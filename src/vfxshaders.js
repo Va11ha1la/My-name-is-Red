@@ -65,14 +65,14 @@ const VERTEX = /* glsl */ `
  * @param body 片元着色器主体，可以用 `vVfxUv` / `vVfxLocal` / `uT`（0..1 生命）
  *             / `uSeed` / `uStrength`，最后写 `alpha` 和 `tint`。
  */
-function makeMaterial(body, { color, seed, inner = 0, outer = 1 }) {
+function makeMaterial(body, { color, hotColor = VFX_PAPER, seed, inner = 0, outer = 1 }) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uT: { value: 0 },
       uSeed: { value: seed },
       uStrength: { value: 1 },
       uColor: { value: color.clone() },
-      uHot: { value: VFX_PAPER.clone() },
+      uHot: { value: hotColor.clone() },
       /* 环的内外半径。片元要把 vVfxRadial 归一化成 0..1 才能画"外缘锐、
          内缘拖尾"，而那个范围只有建几何体的人知道 —— uv 给不出来
          （见 VERTEX 的注释）。 */
@@ -116,7 +116,9 @@ function makeMaterial(body, { color, seed, inner = 0, outer = 1 }) {
  *   2. 横切方向做成**内薄外厚**的刃形，而不是等宽的环
  *   3. 前缘留一条近白的热边，后半段迅速淡掉 —— 读起来有了方向
  */
-export function createSlashMaterial(seed, { inner = 0.5, outer = 1 } = {}) {
+export function createSlashMaterial(seed, {
+  inner = 0.5, outer = 1, color = VFX_RED, hotColor = VFX_PAPER,
+} = {}) {
   return makeMaterial(/* glsl */ `
     // 极坐标现算，不用 uv —— 见 VERTEX 那段注释
     float across = clamp((vVfxRadial - uInner) / max(uOuter - uInner, 1e-4), 0.0, 1.0);
@@ -143,7 +145,7 @@ export function createSlashMaterial(seed, { inner = 0.5, outer = 1 } = {}) {
        程序化材质比原来那个纯色环**覆盖面积更大**（刃形铺满整个扇形，
        不只是一条窄带），所以单位亮度必须相应压低。 */
     alpha = blade * life * uStrength * 0.55;
-  `, { color: VFX_RED, seed, inner, outer });
+  `, { color, hotColor, seed, inner, outer });
 }
 
 /**
@@ -152,7 +154,9 @@ export function createSlashMaterial(seed, { inner = 0.5, outer = 1 } = {}) {
  * 关键是环**不是一整圈均匀的**：沿角度方向的噪声让它有的地方厚、有的地方
  * 几乎断开，这一条比任何缩放曲线都更能把"光圈"变成"冲击波"。
  */
-export function createRingMaterial(seed, { hot = false, inner = 0, outer = 1 } = {}) {
+export function createRingMaterial(seed, {
+  hot = false, inner = 0, outer = 1, color = VFX_RED, hotColor = VFX_PAPER,
+} = {}) {
   return makeMaterial(/* glsl */ `
     float radial = clamp((vVfxRadial - uInner) / max(uOuter - uInner, 1e-4), 0.0, 1.0);
     float angle = vVfxAngle;
@@ -171,7 +175,7 @@ export function createRingMaterial(seed, { hot = false, inner = 0, outer = 1 } =
 
     // 0.5 上限，理由同斩击弧：加法混合 + 大面积 = 把场景冲白
     alpha = clamp(band, 0.0, 1.0) * (1.0 - uT) * uStrength * 0.5;
-  `, { color: hot ? VFX_PAPER : VFX_RED, seed, inner, outer });
+  `, { color: hot ? hotColor : color, hotColor, seed, inner, outer });
 }
 
 /**
@@ -180,7 +184,7 @@ export function createRingMaterial(seed, { hot = false, inner = 0, outer = 1 } =
  * 沿高度方向的 ridged 噪声把柱体撕成几条上窜的火舌，
  * 顶部逐渐消散 —— 而不是一根等宽的圆筒淡出。
  */
-export function createPillarMaterial(seed) {
+export function createPillarMaterial(seed, { color = VFX_RED, hotColor = VFX_PAPER } = {}) {
   return makeMaterial(/* glsl */ `
     float up = vVfxUv.y;              // 0 底 → 1 顶（CylinderGeometry 的 uv 是规矩的）
     float around = vVfxUv.x;          // 0..1 绕圈
@@ -209,7 +213,7 @@ export function createPillarMaterial(seed) {
 
     // 0.45 上限：柱体是这三个里覆盖面积最大的，压得也最狠
     alpha = flame * fade * (1.0 - uT) * uStrength * 0.45;
-  `, { color: VFX_RED, seed });
+  `, { color, hotColor, seed });
 }
 
 /**

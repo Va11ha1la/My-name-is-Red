@@ -2,16 +2,15 @@ import * as THREE from "three";
 import {
   createSlashMaterial, createRingMaterial, createPillarMaterial, advanceVfxMaterial,
 } from "./vfxshaders.js";
+import { GOLD_FX_LAYER, setFxLayer } from "./fxlayers.js";
 
 /**
  * 战斗特效。四件东西：剑刃拖尾、斩击弧、冲击环、蓄力粒子。
  * 顿帧、震屏、白闪在 main.js 里做（它们要改主循环的 dt 和相机）。
  *
- * ── 一个必须现场校准的未知 ──
- * 角色没有剑网格，所以「刀刃朝哪」只能从手骨的局部轴推。手骨是 Blender
- * 约定（骨骼沿自身 +Y），但握剑时刀刃未必沿骨轴。所以刀刃轴做成可切换的
- * （main.js 里按 V 循环 ±X/±Y/±Z），而不是我盲猜一个写死 —— 猜错的话
- * 拖尾会从手腕横着飞出去，非常明显但也非常容易改。
+ * ── 刀光坐标只保留一个真相 ──
+ * 正常路径由武器网格提取出的单侧刃缘提供，表面自发光和拖尾读同一组世界坐标。
+ * 手骨局部轴只在武器尚未加载时兜底，不再参与已装备武器的方向判断。
  *
  * 所有特效都画在 3D 场景里，好处是会一起过 NPR 的三色量化和描边，
  * 观感和角色统一；代价是不能做纯屏幕空间的东西。
@@ -30,17 +29,46 @@ const BLADE_AXES = [
 
 const RED = new THREE.Color(0xe0301e);
 const PAPER = new THREE.Color(0xf2efe9);
+const DEFAULT_BLADE_FX = Object.freeze({
+  edge: 0xe0301e,
+  core: 0xf2efe9,
+  intensity: 1,
+  trailFade: 2,
+  trailRoot: 0.55,
+  trailAttack: 16,
+  trailRelease: 16,
+});
+
+/** 招式表只存 hex 数字；特效实例在出生时把它们解析成 Three Color。 */
+function resolveBladeFx(style = null) {
+  return {
+    edge: new THREE.Color(style?.edge ?? DEFAULT_BLADE_FX.edge),
+    core: new THREE.Color(style?.core ?? DEFAULT_BLADE_FX.core),
+    intensity: style?.intensity ?? DEFAULT_BLADE_FX.intensity,
+    trailFade: style?.trailFade ?? DEFAULT_BLADE_FX.trailFade,
+    trailRoot: style?.trailRoot ?? DEFAULT_BLADE_FX.trailRoot,
+    overlay: Boolean(style?.overlay),
+  };
+}
 
 /* 追踪弹每帧要算一次转向。这两个是复用的暂存量 —— 每帧每颗弹丸 new 一个
    Vector3 会让 GC 在连发时抖一下，而这一层已经有几百个粒子在跑了。 */
 const _aim = new THREE.Vector3();
-const _up = new THREE.Vector3(0, 1, 0);
+const _turnQ = new THREE.Quaternion();
+const _turnStepQ = new THREE.Quaternion();
 
-/** 拖尾：手骨位置 + 虚拟刀尖，两条边构成的渐隐带 */
+/** 拖尾：发光刃缘的根/尖历史位置构成的渐隐带 */
 class BladeTrail {
   constructor(scene) {
     this.samples = [];
     this.axisIndex = 0;
+    this.edgeColor = RED.clone();
+    this.coreColor = PAPER.clone();
+    this._edgeTarget = RED.clone();
+    this._coreTarget = PAPER.clone();
+    this.energy = 1;
+    this.trailFade = DEFAULT_BLADE_FX.trailFade;
+    this.trailRoot = DEFAULT_BLADE_FX.trailRoot;
 
     const max = TRAIL_SAMPLES;
     this.geometry = new THREE.BufferGeometry();
@@ -83,6 +111,20 @@ class BladeTrail {
     return this.axisName;
   }
 
+  /** 换招时不硬切颜色：半拍内从上一招的余辉过渡到下一招。 */
+  setStyle(style, dt) {
+    if (!style) return;
+    this._edgeTarget.set(style.edge ?? DEFAULT_BLADE_FX.edge);
+    this._coreTarget.set(style.core ?? DEFAULT_BLADE_FX.core);
+    const k = dt > 0 ? 1 - Math.exp(-18 * dt) : 1;
+    this.edgeColor.lerp(this._edgeTarget, k);
+    this.coreColor.lerp(this._coreTarget, k);
+    this.energy += ((style.intensity ?? 1) - this.energy) * k;
+    this.trailFade += ((style.trailFade ?? DEFAULT_BLADE_FX.trailFade) - this.trailFade) * k;
+    this.trailRoot += ((style.trailRoot ?? DEFAULT_BLADE_FX.trailRoot) - this.trailRoot) * k;
+    setFxLayer(this.mesh, style);
+  }
+
   /**
    * strength 0 = 不画，1 = 全亮。
    *
@@ -121,11 +163,11 @@ class BladeTrail {
       const s = this.samples[i];
       position.setXYZ(i * 2, s.base.x, s.base.y, s.base.z);
       position.setXYZ(i * 2 + 1, s.tip.x, s.tip.y, s.tip.z);
-      // 越旧越淡；刀尖比刀根亮，形成锋利的边
+      // 越旧越淡；两条边都来自同一侧真实刃缘，根部压红、尖端提白
       const age = 1 - i / (this.samples.length - 1);
-      const a = age * age * strength;
-      color.setXYZW(i * 2, RED.r, RED.g, RED.b, a * 0.55);
-      color.setXYZW(i * 2 + 1, PAPER.r, PAPER.g, PAPER.b, a);
+      const a = Math.pow(age, this.trailFade) * strength * this.energy;
+      color.setXYZW(i * 2, this.edgeColor.r, this.edgeColor.g, this.edgeColor.b, a * this.trailRoot);
+      color.setXYZW(i * 2 + 1, this.coreColor.r, this.coreColor.g, this.coreColor.b, a);
     }
     position.needsUpdate = true;
     color.needsUpdate = true;
@@ -519,7 +561,10 @@ class Projectiles {
    */
   spawn({ position, direction, speed = 16, range = 9, color = RED, scale = 1, onArrive = null,
           track = null, turnRate = 0, hitRadius = 0 }) {
-    const dir = direction.clone().setY(0).normalize();
+    /* 武器枪口会瞄准敌人胸口，方向必须保留 Y 分量。旧实现统一 setY(0)，
+       导致枪模朝胸口、子弹却贴着地面水平飞；普通法术本来传入的就是平面
+       方向，所以保留三维分量不会改变它们。 */
+    const dir = direction.clone().normalize();
     const group = new THREE.Group();
     // 核心：一个小多面体，加法混合下就是一团亮
     const core = new THREE.Mesh(
@@ -557,7 +602,7 @@ class Projectiles {
       if (p.track && p.turnRate > 0) {
         const goal = p.track();
         if (goal) {
-          _aim.copy(goal).sub(p.group.position).setY(0);
+          _aim.copy(goal).sub(p.group.position);
           if (_aim.lengthSq() > 1e-6) {
             _aim.normalize();
             const cos = Math.min(1, Math.max(-1, p.dir.dot(_aim)));
@@ -565,9 +610,11 @@ class Projectiles {
             const angle = Math.acos(cos);
             if (angle <= maxTurn) p.dir.copy(_aim);
             else {
-              // 绕 Y 轴转 maxTurn，方向取叉积的符号（决定往左还是往右拐）
-              const sign = p.dir.x * _aim.z - p.dir.z * _aim.x > 0 ? -1 : 1;
-              p.dir.applyAxisAngle(_up, sign * maxTurn).normalize();
+              /* 三维限角转向。只绕 Y 轴会再次把高度瞄准丢掉；从当前方向到
+                 目标方向构造旋转，再只走 maxTurn/angle 这一小段。 */
+              _turnQ.setFromUnitVectors(p.dir, _aim);
+              _turnStepQ.identity().slerp(_turnQ, maxTurn / angle);
+              p.dir.applyQuaternion(_turnStepQ).normalize();
             }
           }
         }
@@ -590,8 +637,9 @@ class Projectiles {
         const goal = p.track();
         if (goal) {
           const dx = goal.x - p.group.position.x;
+          const dy = goal.y - p.group.position.y;
           const dz = goal.z - p.group.position.z;
-          if (dx * dx + dz * dz <= p.hitRadius * p.hitRadius) arrived = true;
+          if (dx * dx + dy * dy + dz * dz <= p.hitRadius * p.hitRadius) arrived = true;
         }
       }
       if (arrived) {
@@ -628,6 +676,12 @@ export class Vfx {
      * 混在一个池子里只能二选一。两个池子 = 两个 draw call，值。 */
     this.sparks = new Sparks(scene, { count: 220, size: 0.05, gravity: -6 });
     this.chunks = new Sparks(scene, { count: 120, size: 0.14, gravity: -14 });
+    /* 金色粒子单独一池，避免把共享 Points 整体切到专层后，正在场上的红色
+       粒子也跟着变成“后处理外”的对象。 */
+    this.goldSparks = new Sparks(scene, { count: 150, size: 0.05, gravity: -6 });
+    this.goldChunks = new Sparks(scene, { count: 80, size: 0.14, gravity: -14 });
+    this.goldSparks.points.layers.set(GOLD_FX_LAYER);
+    this.goldChunks.points.layers.set(GOLD_FX_LAYER);
     this.afterimage = new Afterimage(scene, 4);
     // 飞行弹要往 sparks 里撒拖尾，所以必须在它之后建
     this.projectiles = new Projectiles(scene, this.sparks);
@@ -659,6 +713,7 @@ export class Vfx {
     this.charge.visible = false;
     scene.add(this.charge);
     this.chargeLevel = 0;
+    this.chargeGain = 1;
     this._chargeTime = 0;
   }
 
@@ -673,47 +728,55 @@ export class Vfx {
    * 环的段数也从 24 提到 48：形状现在由着色器给，几何体只需要足够细的
    * 采样面，段数低了噪声会被顶点插值抹平。
    */
-  slash(position, direction, size = 1) {
+  slash(position, direction, size = 1, style = null) {
+    const fx = resolveBladeFx(style);
     const geometry = new THREE.RingGeometry(size * 0.5, size * 1.02, 48, 1, 0, Math.PI * 0.85);
-    const material = createSlashMaterial(Math.random() * 100, { inner: size * 0.5, outer: size * 1.02 });
+    const material = createSlashMaterial(Math.random() * 100, {
+      inner: size * 0.5, outer: size * 1.02, color: fx.edge, hotColor: fx.core,
+    });
     const mesh = new THREE.Mesh(geometry, material);
+    setFxLayer(mesh, fx);
     mesh.position.copy(position);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction.clone().normalize());
     this.burst.spawn(mesh, 0.24, (m, t) => {
       m.scale.setScalar(1 + t * 0.7);
-      advanceVfxMaterial(m.material, t);
+      advanceVfxMaterial(m.material, t, fx.intensity);
     });
   }
 
   /** 命中冲击：水平扩散环 + 竖直闪环 */
-  impact(position, strength = 1) {
+  impact(position, strength = 1, style = null) {
+    const fx = resolveBladeFx(style);
     for (const horizontal of [true, false]) {
       /* 环体现在由着色器沿角度打断，所以这里给的是一个**够宽**的环带
          （0.06→0.14 那种细环没有径向空间放"外缘锐、内缘拖尾"）。 */
       const geometry = new THREE.RingGeometry(0.05, 0.16, 56);
       const mesh = new THREE.Mesh(
         geometry,
-        createRingMaterial(Math.random() * 100, { hot: !horizontal, inner: 0.05, outer: 0.16 })
+        createRingMaterial(Math.random() * 100, {
+          hot: !horizontal, inner: 0.05, outer: 0.16, color: fx.edge, hotColor: fx.core,
+        })
       );
+      setFxLayer(mesh, fx);
       mesh.position.copy(position);
       if (horizontal) mesh.rotation.x = -Math.PI / 2;
       this.burst.spawn(mesh, horizontal ? 0.3 : 0.18, (m, t) => {
         m.scale.setScalar(1 + t * (horizontal ? 9 : 6) * strength);
-        advanceVfxMaterial(m.material, t, 0.9);
+        advanceVfxMaterial(m.material, t, 0.9 * fx.intensity);
       });
     }
     // 火花 + 碎屑。环是「冲击波」，粒子才是「打到东西了」
-    this.sparks.emit(position, null, {
+    (fx.overlay ? this.goldSparks : this.sparks).emit(position, null, {
       n: Math.round(14 + strength * 26),
       speed: 3.4 + strength * 4.5,
       life: 0.36,
-      color: PAPER,
+      color: fx.core,
     });
-    this.chunks.emit(position, null, {
+    (fx.overlay ? this.goldChunks : this.chunks).emit(position, null, {
       n: Math.round(3 + strength * 9),
       speed: 2.2 + strength * 3,
       life: 0.62,
-      color: RED,
+      color: fx.edge,
     });
   }
 
@@ -723,7 +786,8 @@ export class Vfx {
    * 三道环**错开出生时间**（0 / 0.05 / 0.11 秒），读起来是一列往外推的波，
    * 而不是一个同心圆同时张开 —— 后者看着像个光圈，前者才像地面被砸了。
    */
-  groundBurst(position, strength = 1) {
+  groundBurst(position, strength = 1, style = null) {
+    const fx = resolveBladeFx(style);
     const ground = position.clone();
     ground.y = 0.02;
     /* grow 乘的是 **√strength** 而不是 strength。
@@ -733,9 +797,9 @@ export class Vfx {
      * 顺便让 strength 调大时增长收敛，不会再一乘就爆。 */
     const k = Math.sqrt(Math.max(0.05, strength));
     const waves = [
-      { delay: 0, r0: 0.12, grow: 3.0, life: 0.42, color: PAPER, opacity: 0.95 },
-      { delay: 0.05, r0: 0.2, grow: 4.6, life: 0.5, color: RED, opacity: 0.8 },
-      { delay: 0.11, r0: 0.3, grow: 6.4, life: 0.6, color: RED, opacity: 0.45 },
+      { delay: 0, r0: 0.12, grow: 3.0, life: 0.42, hot: true, opacity: 0.95 },
+      { delay: 0.05, r0: 0.2, grow: 4.6, life: 0.5, hot: false, opacity: 0.8 },
+      { delay: 0.11, r0: 0.3, grow: 6.4, life: 0.6, hot: false, opacity: 0.45 },
     ];
     for (const wave of waves) {
       const inner = wave.r0 * k;
@@ -745,8 +809,11 @@ export class Vfx {
       const geometry = new THREE.RingGeometry(inner, inner * 1.9, 64);
       const mesh = new THREE.Mesh(
         geometry,
-        createRingMaterial(Math.random() * 100, { hot: wave.color === PAPER, inner, outer: inner * 1.9 })
+        createRingMaterial(Math.random() * 100, {
+          hot: wave.hot, inner, outer: inner * 1.9, color: fx.edge, hotColor: fx.core,
+        })
       );
+      setFxLayer(mesh, fx);
       mesh.position.copy(ground);
       mesh.rotation.x = -Math.PI / 2;
       this.burst.spawn(mesh, wave.delay + wave.life, (m, t) => {
@@ -758,35 +825,36 @@ export class Vfx {
         }
         // 外扩用 sqrt：起手快、末尾慢，是冲击波该有的减速感
         m.scale.setScalar(1 + Math.sqrt(local) * wave.grow * k);
-        advanceVfxMaterial(m.material, local, wave.opacity);
+        advanceVfxMaterial(m.material, local, wave.opacity * fx.intensity);
       });
     }
     // 竖直的一柱冲击：贴着落点往上窜的气浪，交代「力从下往上顶」
     const column = new THREE.Mesh(
       new THREE.CylinderGeometry(0.24 * k, 0.42 * k, 1.5 * k, 28, 1, true),
-      createPillarMaterial(Math.random() * 100)
+      createPillarMaterial(Math.random() * 100, { color: fx.edge, hotColor: fx.core })
     );
+    setFxLayer(column, fx);
     column.position.copy(ground);
     this.burst.spawn(column, 0.3, (m, t) => {
       m.position.y = 0.02 + t * 1.0 * k;
       m.scale.set(1 + t * 0.8, 1 - t * 0.5, 1 + t * 0.8);
-      advanceVfxMaterial(m.material, t, 0.75);
+      advanceVfxMaterial(m.material, t, 0.75 * fx.intensity);
     });
 
     // 掀起的土石：贴地向外斜飞
-    this.chunks.emit(ground, new THREE.Vector3(0, 0.55, 0), {
+    (fx.overlay ? this.goldChunks : this.chunks).emit(ground, new THREE.Vector3(0, 0.55, 0), {
       n: Math.round(10 + strength * 16),
       speed: 3 + strength * 3.5,
       spread: 1.5,
       life: 0.8,
-      color: RED,
+      color: fx.edge,
     });
-    this.sparks.emit(ground, new THREE.Vector3(0, 0.35, 0), {
+    (fx.overlay ? this.goldSparks : this.sparks).emit(ground, new THREE.Vector3(0, 0.35, 0), {
       n: Math.round(16 + strength * 22),
       speed: 4 + strength * 5,
       spread: 1.7,
       life: 0.45,
-      color: PAPER,
+      color: fx.core,
     });
   }
 
@@ -795,7 +863,8 @@ export class Vfx {
    * 纯 3D 的，所以会跟着过 NPR 的量化和描边，和角色是同一套画风
    * （屏幕空间的速度线做不到这点，那种一眼就是贴在镜头上的）。
    */
-  rushLines(position, direction, strength = 1) {
+  rushLines(position, direction, strength = 1, style = null) {
+    const fx = resolveBladeFx(style);
     const dir = direction.clone().setY(0);
     if (dir.lengthSq() < 1e-6) return;
     dir.normalize();
@@ -807,7 +876,7 @@ export class Vfx {
       const mesh = new THREE.Mesh(
         geometry,
         new THREE.MeshBasicMaterial({
-          color: Math.random() < 0.35 ? RED : PAPER,
+          color: Math.random() < 0.35 ? fx.edge : fx.core,
           transparent: true,
           opacity: 0,
           side: THREE.DoubleSide,
@@ -815,6 +884,7 @@ export class Vfx {
           blending: THREE.AdditiveBlending,
         })
       );
+      setFxLayer(mesh, fx);
       // 在角色周围一个扁圆柱里随机撒点，不要正好穿过身体
       const angle = Math.random() * Math.PI * 2;
       const radius = 0.35 + Math.random() * 0.75;
@@ -828,7 +898,7 @@ export class Vfx {
       this.burst.spawn(mesh, 0.16 + Math.random() * 0.12, (m, t) => {
         m.position.x += back.x * 0.016;
         m.position.z += back.z * 0.016;
-        m.material.opacity = Math.sin(Math.PI * t) * 0.85;
+        m.material.opacity = Math.sin(Math.PI * t) * 0.85 * fx.intensity;
       });
     }
   }
@@ -853,7 +923,8 @@ export class Vfx {
    * 冲击光柱：从地面拔起的一根光柱 + 柱顶炸开的环。
    * 「磅礴」几乎全靠竖直尺度 —— 横向的环再大也只是铺开，竖直的东西才压得住人。
    */
-  pillar(position, strength = 1) {
+  pillar(position, strength = 1, style = null) {
+    const fx = resolveBladeFx(style);
     const ground = position.clone();
     ground.y = 0.02;
     const height = 5.5 * strength;
@@ -865,44 +936,50 @@ export class Vfx {
        撕成几条上窜的舌，顶端消散。环向段数 24 → 36，否则噪声会被插值抹平。 */
     const column = new THREE.Mesh(
       new THREE.CylinderGeometry(radius * 0.55, radius, height, 36, 1, true),
-      createPillarMaterial(Math.random() * 100)
+      createPillarMaterial(Math.random() * 100, { color: fx.edge, hotColor: fx.core })
     );
+    setFxLayer(column, fx);
     column.position.copy(ground);
     this.burst.spawn(column, 0.34, (m, t) => {
       const grow = Math.min(1, t * 2.6);
       m.scale.set(1 - t * 0.55, grow, 1 - t * 0.55);
       m.position.y = 0.02 + (height * grow) / 2;
-      advanceVfxMaterial(m.material, t * t, 0.9);
+      advanceVfxMaterial(m.material, t * t, 0.9 * fx.intensity);
     });
 
     // 外层红鞘：比柱体粗、淡、慢，给光柱一个体积
     const sheath = new THREE.Mesh(
       new THREE.CylinderGeometry(radius * 1.25, radius * 1.5, height * 0.8, 28, 1, true),
-      createPillarMaterial(Math.random() * 100)
+      createPillarMaterial(Math.random() * 100, { color: fx.edge, hotColor: fx.core })
     );
+    setFxLayer(sheath, fx);
     sheath.position.copy(ground);
     this.burst.spawn(sheath, 0.5, (m, t) => {
       const grow = Math.min(1, t * 2);
       m.scale.set(1 + t * 0.2, grow, 1 + t * 0.2);
       m.position.y = 0.02 + (height * 0.8 * grow) / 2;
       // 0.5 → 0.32：外鞘要能看出体积，但不能把它身后的场景整个盖掉
-      advanceVfxMaterial(m.material, t, 0.32);
+      advanceVfxMaterial(m.material, t, 0.32 * fx.intensity);
     });
 
     // 柱顶炸环 + 顺着柱子往上喷的火花
     const cap = new THREE.Mesh(
       new THREE.RingGeometry(radius * 0.7, radius * 1.6, 48),
-      createRingMaterial(Math.random() * 100, { hot: true, inner: radius * 0.7, outer: radius * 1.6 })
+      createRingMaterial(Math.random() * 100, {
+        hot: true, inner: radius * 0.7, outer: radius * 1.6,
+        color: fx.edge, hotColor: fx.core,
+      })
     );
+    setFxLayer(cap, fx);
     cap.rotation.x = -Math.PI / 2;
     this.burst.spawn(cap, 0.38, (m, t) => {
       m.position.set(ground.x, 0.02 + height * Math.min(1, t * 2.4), ground.z);
       m.scale.setScalar(1 + t * 5 * strength);
-      advanceVfxMaterial(m.material, t, 0.8);
+      advanceVfxMaterial(m.material, t, 0.8 * fx.intensity);
     });
-    this.sparks.emit(ground, new THREE.Vector3(0, 3.4, 0), {
+    (fx.overlay ? this.goldSparks : this.sparks).emit(ground, new THREE.Vector3(0, 3.4, 0), {
       n: Math.round(22 + strength * 20), speed: 5 + strength * 4,
-      spread: 0.5, life: 0.6, color: PAPER,
+      spread: 0.5, life: 0.6, color: fx.core,
     });
   }
 
@@ -912,30 +989,35 @@ export class Vfx {
    * 做法是生成一小段扇形，然后在生命期里**绕 Y 轴转满一圈** ——
    * 直接生成一个整环没有"扫"的动势，读起来只是一个圈在变大。
    */
-  sweepArc(position, { radius = 1.7, y = 0.95, turns = 1, strength = 1, color = PAPER } = {}) {
+  sweepArc(position, {
+    radius = 1.7, y = 0.95, turns = 1, strength = 1, style = null,
+  } = {}) {
+    const fx = resolveBladeFx(style);
     const span = Math.PI * 0.5;
     /* 用斩击弧那套材质而不是冲击环的：这是一道**刃**在扫，不是一圈波在推。
        两者的着色器差别正在这里 —— 刃有内薄外厚的截面和一条前缘热边，
        环是外缘锐、内缘拖尾。用错的话回旋斩看起来会像地上冒了个光圈。 */
     const mesh = new THREE.Mesh(
       new THREE.RingGeometry(radius * 0.5, radius, 40, 1, 0, span),
-      createSlashMaterial(Math.random() * 100, { inner: radius * 0.5, outer: radius })
+      createSlashMaterial(Math.random() * 100, {
+        inner: radius * 0.5, outer: radius, color: fx.edge, hotColor: fx.core,
+      })
     );
-    if (color === RED) mesh.material.uniforms.uColor.value.copy(RED);
+    setFxLayer(mesh, fx);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(position.x, position.y + y, position.z);
     this.burst.spawn(mesh, 0.3, (m, t) => {
       m.rotation.z = -t * Math.PI * 2 * turns;
       m.scale.setScalar((0.7 + t * 0.55) * strength);
       // sin 包络：扫到中途最亮，两头淡 —— 这是"扫过去"而不是"出现再消失"
-      advanceVfxMaterial(m.material, t, Math.sin(Math.PI * t) * 0.95);
+      advanceVfxMaterial(m.material, t, Math.sin(Math.PI * t) * 0.95 * fx.intensity);
     });
     // 扫过的地方甩出火花，沿切线飞
     const angle = Math.random() * Math.PI * 2;
-    this.sparks.emit(
+    (fx.overlay ? this.goldSparks : this.sparks).emit(
       new THREE.Vector3(position.x + Math.cos(angle) * radius, position.y + y, position.z + Math.sin(angle) * radius),
       null,
-      { n: Math.round(10 + strength * 12), speed: 4.5, life: 0.32, color: PAPER }
+      { n: Math.round(10 + strength * 12), speed: 4.5, life: 0.32, color: fx.core }
     );
   }
 
@@ -943,7 +1025,8 @@ export class Vfx {
    * 向内收束：蓄力用。粒子从外圈往中心冲，再配一个收缩的环。
    * 蓄力的观感全在「往里收」—— 往外扩的粒子读起来是释放，不是积蓄。
    */
-  converge(position, { radius = 2.6, strength = 1 } = {}) {
+  converge(position, { radius = 2.6, strength = 1, style = null } = {}) {
+    const fx = resolveBladeFx(style);
     const center = position.clone();
     center.y += 0.9;
     const n = Math.round(26 + strength * 18);
@@ -957,21 +1040,24 @@ export class Vfx {
       );
       // 初速直接指向中心：Sparks 的 drag 会让它减速，正好像被吸住
       const dir = center.clone().sub(from).normalize();
-      this.sparks.emit(from, dir, { n: 1, speed: 6.5, spread: 0.05, life: 0.42, color: RED });
+      (fx.overlay ? this.goldSparks : this.sparks).emit(
+        from, dir, { n: 1, speed: 6.5, spread: 0.05, life: 0.42, color: fx.edge }
+      );
     }
     // 收缩环：从大到小，和粒子同向
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(radius * 0.92, radius, 40),
       new THREE.MeshBasicMaterial({
-        color: RED, transparent: true, opacity: 0,
+        color: fx.edge, transparent: true, opacity: 0,
         side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
       })
     );
+    setFxLayer(ring, fx);
     ring.rotation.x = -Math.PI / 2;
     ring.position.set(position.x, position.y + 0.06, position.z);
     this.burst.spawn(ring, 0.45, (m, t) => {
       m.scale.setScalar(1 - t * 0.82);
-      m.material.opacity = t * (1 - t) * 3.2;
+      m.material.opacity = t * (1 - t) * 3.2 * fx.intensity;
     });
   }
 
@@ -979,7 +1065,8 @@ export class Vfx {
    * 大斩击面：沿挥击方向张开的巨大月牙，竖着立在角色前方。
    * slash() 那个小月牙是贴在手上的，这个是「这一刀劈开了空间」的尺度。
    */
-  crescent(position, direction, strength = 1, tilt = 0) {
+  crescent(position, direction, strength = 1, tilt = 0, style = null) {
+    const fx = resolveBladeFx(style);
     const dir = direction.clone().setY(0);
     if (dir.lengthSq() < 1e-6) return;
     dir.normalize();
@@ -987,11 +1074,11 @@ export class Vfx {
     const size = 1.2 * strength;
     const mesh = new THREE.Mesh(
       new THREE.RingGeometry(size * 0.62, size, 40, 1, Math.PI * 0.08, Math.PI * 0.84),
-      new THREE.MeshBasicMaterial({
-        color: PAPER, transparent: true, opacity: 0,
-        side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
+      createSlashMaterial(Math.random() * 100, {
+        inner: size * 0.62, outer: size, color: fx.edge, hotColor: fx.core,
       })
     );
+    setFxLayer(mesh, fx);
     // 月牙面法线朝挥击方向，再绕该方向倾一个角度（0 = 竖直劈，±π/2 = 横扫）
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
     mesh.rotateZ(tilt);
@@ -1002,7 +1089,7 @@ export class Vfx {
     );
     this.burst.spawn(mesh, 0.26, (m, t) => {
       m.scale.set(1 + t * 0.9, 1 + t * 0.35, 1);
-      m.material.opacity = (1 - t) * 0.95;
+      advanceVfxMaterial(m.material, t, 0.95 * fx.intensity);
     });
   }
 
@@ -1030,14 +1117,15 @@ export class Vfx {
   }
 
   /** 前向火花锥：连刺那种「一下一下往前扎」的即时反馈 */
-  sparkCone(position, direction, strength = 1) {
+  sparkCone(position, direction, strength = 1, style = null) {
+    const fx = resolveBladeFx(style);
     const dir = direction.clone().setY(0.12).normalize();
-    this.sparks.emit(position, dir, {
+    (fx.overlay ? this.goldSparks : this.sparks).emit(position, dir, {
       n: Math.round(12 + strength * 14), speed: 7 + strength * 4,
-      spread: 0.28, life: 0.24, color: PAPER,
+      spread: 0.28, life: 0.24, color: fx.core,
     });
-    this.chunks.emit(position, dir, {
-      n: Math.round(2 + strength * 4), speed: 4.5, spread: 0.4, life: 0.4, color: RED,
+    (fx.overlay ? this.goldChunks : this.chunks).emit(position, dir, {
+      n: Math.round(2 + strength * 4), speed: 4.5, spread: 0.4, life: 0.4, color: fx.edge,
     });
   }
 
@@ -1190,10 +1278,12 @@ export class Vfx {
    */
   cast(position, direction, {
     speed = 16, range = 9, scale = 1, onArrive = null,
-    track = null, turnRate = 0, hitRadius = 0,
+    track = null, turnRate = 0, hitRadius = 0, muzzle = false,
   } = {}) {
     const from = position.clone();
-    from.y += 1.05;                                    // 从胸口高度出手，不是从脚底
+    /* 法术传进来的是角色脚下，需要抬到胸口；枪械传进来的已经是真枪口世界坐标，
+       再抬 1.05m 会让弹丸从头顶飞出去。 */
+    if (!muzzle) from.y += 1.05;
     from.addScaledVector(direction, 0.5);
     this.projectiles.spawn({
       position: from, direction, speed, range, scale, onArrive, track, turnRate, hitRadius,
@@ -1213,13 +1303,22 @@ export class Vfx {
   }
 
   /** 拖尾亮度。攻击时给 1，平时给 0，中间由这里做阻尼 */
-  setTrail(target, dt) {
-    const k = 1 - Math.exp(-16 * dt);
+  setTrail(target, dt, style = null) {
+    this.trail.setStyle(style, dt);
+    const rate = target > this.trailStrength
+      ? style?.trailAttack ?? DEFAULT_BLADE_FX.trailAttack
+      : style?.trailRelease ?? DEFAULT_BLADE_FX.trailRelease;
+    const k = 1 - Math.exp(-rate * dt);
     this.trailStrength += (target - this.trailStrength) * k;
   }
 
-  setCharge(level) {
+  setCharge(level, style = null) {
     this.chargeLevel = level;
+    if (style) {
+      this.charge.material.color.set(style.edge ?? DEFAULT_BLADE_FX.edge);
+      this.chargeGain = style.intensity ?? 1;
+      setFxLayer(this.charge, style);
+    }
   }
 
   update(dt, handBone, bladeEnds = null) {
@@ -1227,6 +1326,8 @@ export class Vfx {
     this.burst.update(dt);
     this.sparks.update(dt);
     this.chunks.update(dt);
+    this.goldSparks.update(dt);
+    this.goldChunks.update(dt);
     this.afterimage.update(dt);
     this.projectiles.update(dt);
 
@@ -1248,7 +1349,7 @@ export class Vfx {
         );
       }
       position.needsUpdate = true;
-      this.charge.material.opacity = this.chargeLevel;
+      this.charge.material.opacity = this.chargeLevel * this.chargeGain;
       this.charge.visible = true;
     } else {
       this.charge.visible = false;
@@ -1259,6 +1360,8 @@ export class Vfx {
     this.burst.clear();
     this.sparks.clear();
     this.chunks.clear();
+    this.goldSparks.clear();
+    this.goldChunks.clear();
     this.afterimage.clear();
     this.projectiles.clear();
     this.trail.samples.length = 0;
@@ -1289,9 +1392,17 @@ export class Vfx {
    *   cacheKey（直出画布 `srgb`、渲到 target `srgb-linear`），不绑的话编出来
    *   的是游戏一帧都用不上的另一份变体 —— 预热"成功"但第一次挥刀照样卡。
    */
-  async warmup(renderer, camera, target = null) {
+  async warmup(renderer, camera, target = null, { signal = null } = {}) {
+    if (signal?.aborted) return;
     const buried = new THREE.Vector3(0, -400, 0);
     const dir = new THREE.Vector3(0, 0, 1);
+    const revealed = [];
+    const clearWarmup = () => {
+      this.burst.frozen = false;
+      for (const mesh of revealed) mesh.visible = false;
+      this.clear();
+    };
+    signal?.addEventListener("abort", clearWarmup, { once: true });
 
     this.slash(buried, dir, 1);
     this.impact(buried, 1);
@@ -1314,7 +1425,6 @@ export class Vfx {
      * visible），但 traverseVisible（收灯光）和实际渲染都看，而
      * MeshBasicMaterial 的 program 里带雾、带贴图组合这些 defines，
      * 只有真的进过一次渲染管线才保证编的是要用的那份。 */
-    const revealed = [];
     const reveal = (mesh) => {
       if (!mesh || mesh.visible) return;
       mesh.visible = true;
@@ -1346,6 +1456,7 @@ export class Vfx {
      * 必须先 spawn 才有材质可编译 —— 这两件事没法调换顺序。 */
     this.burst.frozen = true;
     try {
+      if (signal?.aborted) return;
       /* 直接编译整个场景。这里**不需要**像 ImportedCasting 那样收窄范围：
          特效全部挂在主场景下（Vfx 构造时拿到的就是它），而收窄的那个理由
          （compile 从 targetScene 取灯光，探针组没灯会编出零光变体）在这里
@@ -1363,16 +1474,20 @@ export class Vfx {
           this.sparks.points, this.chunks.points, this.charge,
           ...this.afterimage.ghosts.flatMap((s) => (s.parts ?? []).map((p) => p.ghost)),
         ].flat().filter(Boolean);
+        const previousTarget = renderer.getRenderTarget?.() ?? null;
         renderer.setRenderTarget(target);           // 见形参 target 的说明
         const done = renderer.compileAsync(probe, camera, this.scene);
-        renderer.setRenderTarget(null);             // 只需要在**发起**时绑上
-        try { await done; } finally { probe.children = []; }
+        renderer.setRenderTarget(previousTarget);   // 只需要在**发起**时绑上
+        try { await done; } finally {
+          probe.children = [];
+          renderer.setRenderTarget(previousTarget);
+        }
       }
     } finally {
-      this.burst.frozen = false;
-      // 借出去的可见性要还回来，否则拖尾和残影会一直挂在画面上
-      for (const mesh of revealed) mesh.visible = false;
-      this.clear();
+      signal?.removeEventListener("abort", clearWarmup);
+      /* abort 回调已在超时当下复位。迟到的 compileAsync 不得再隐藏或清理
+         共享网格，否则会干扰揭幕后真正的近战特效。 */
+      if (!signal?.aborted) clearWarmup();
     }
   }
 }

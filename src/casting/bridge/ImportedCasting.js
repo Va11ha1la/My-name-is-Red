@@ -263,6 +263,7 @@ export class ImportedCasting {
     if (!owned.length) return;
     const probe = new Group();
     probe.children = owned;
+    const previousTarget = renderer.getRenderTarget?.() ?? null;
     try {
       /* 绑定游戏真正渲染到的那个 target 再编。
          three 把输出色彩空间写进 cacheKey（直出画布 `srgb`、渲到 target
@@ -270,15 +271,17 @@ export class ImportedCasting {
          预热"成功"但第一次施法照样卡。只需要在**发起**时绑上。 */
       renderer.setRenderTarget(target);
       const done = renderer.compileAsync(probe, camera, this.scene);
-      renderer.setRenderTarget(null);
+      renderer.setRenderTarget(previousTarget);
       await done;
     } finally {
       // 必须还原：children 是借来的，留着会让这些 group 认错父节点
       probe.children = [];
+      renderer.setRenderTarget(previousTarget);
     }
   }
 
-  async warmup(renderer, camera = this.camera, target = null) {
+  async warmup(renderer, camera = this.camera, target = null, { signal = null } = {}) {
+    if (signal?.aborted) return;
     const origin = new Vector3(0, -400, 0);       // 场地下方 400m，玩家看不到
     const direction = new Vector3(0, 0, 1);
     /* 一条最短的合法曲线，同样埋在场地下面。轨迹技能的材质要真的 spawn 过
@@ -292,7 +295,14 @@ export class ImportedCasting {
        一次性 cast 六个会把最先那两个挤出池子 —— 它们的材质永远编译不到，
        而那正是最需要预热的两个（冰枪和雷矛是默认前两格）。
        每个之间让出一帧，避免一次占住主线程太久。 */
+    /* cap() 超时只会放行加载流程，无法取消 three 内部的 compileAsync。
+       因此 abort 必须在这里立即收掉预热对象；而等旧 Promise 日后醒来时，
+       不能再 clear 一次，否则会误杀玩家已经放出的真实技能。 */
+    const clearOnAbort = () => this.clear();
+    signal?.addEventListener("abort", clearOnAbort, { once: true });
+
     const step = async (spawn) => {
+      if (signal?.aborted) return false;
       spawn();
       this._syncFrames(0, 1 / 60);
       this.linear.update(1 / 60);
@@ -300,16 +310,25 @@ export class ImportedCasting {
       this.linearParticles.flush();
       this.avatarParticles.flush();
       if (renderer?.compileAsync) await this._compile(renderer, camera, target);
+      if (signal?.aborted) return false;
       this.clear();
       // 让主循环喘一帧，预热期间画面不能卡住
       await new Promise((resolve) => requestAnimationFrame(resolve));
+      return !signal?.aborted;
     };
 
-    for (const element of LINEAR_ELEMENTS) {
-      await step(() => this.linear.cast(origin, direction, 8, element));
-    }
-    for (const element of AVATAR_ELEMENTS) {
-      await step(() => this.avatar.cast(curve, element));
+    try {
+      for (const element of LINEAR_ELEMENTS) {
+        if (!await step(() => this.linear.cast(origin, direction, 8, element))) break;
+      }
+      if (!signal?.aborted) {
+        for (const element of AVATAR_ELEMENTS) {
+          if (!await step(() => this.avatar.cast(curve, element))) break;
+        }
+      }
+    } finally {
+      signal?.removeEventListener("abort", clearOnAbort);
+      if (!signal?.aborted) this.clear();
     }
 
     /* ── 试过但**没有效果**的一条，记下来免得再试 ──

@@ -1,182 +1,400 @@
 import * as THREE from "three";
 import { PALETTE } from "./stage.js";
+import { createBlackHoleTexture } from "./blackhole.js";
+import { createShadertoyPortalMaterial } from "./shadertoytransitions.js";
 
 /**
- * 出口。
+ * 清场出口。
  *
- * ── 原来这里是「肉鸽的祝福门」，现在只是出口 ──
- * 上一版一次升起三扇门、各挂一个祝福字形，走进哪扇就选哪个祝福。
- * 线性化之后没有祝福也没有分支 —— 一关一个出口，走进去就是下一关。
- * 三选一的语义整个退场，但**门这个物件留下**：它已经解决了「怎么让玩家
- * 知道该往哪走」，而且长在场景里意味着「离场」和「走位」仍然是同一个动作，
- * 比弹一个"按 Enter 继续"的框好得多。
+ * 旧版是两柱一梁的「门」；现在换成圆形事件视界。它仍然是一关一个、仍然放在
+ * 场景 spec 验证过的出口方位，所以没有改动任何关卡拓扑。变化只在表达：
+ *   blackhole —— 竖直事件视界，玩家走近后被吸入；
+ *   fall      —— 地面裂隙，玩家踩入后和镜头一起下坠。
  *
- * ── 为什么程序化生成，不用现成的 torii.glb ──
- * 门是 UI。UI 在八个场景里必须**一模一样**，玩家才能一眼认出来。
- * 用场景资产的话，鸟居废墟里到处都是鸟居，门会直接消失在背景里；
- * 而且每个场景 props 里有什么不一样，门还得跟着换。
- * 程序化的两柱一梁 + 朱红帷幕，二十行、无异步、八个场景完全一致。
- *
- * 门**不做碰撞体**：玩家要能走进去，那就是触发条件。
+ * 门是 UI：八个场景里轮廓、颜色和开启节奏必须一致，玩家清场后才能一眼知道
+ * 「现在该去哪里」。章节差异交给 variant，只改内部流场，不改交互规则。
+ * 地面洞直接运行 shadertoy.com/view/MfVfz3 的 99 步隧道程序；只做了 Three.js
+ * uniform/局部 UV 适配与圆形裁切。完整署名和许可见 THIRD_PARTY_SHADERS.md。
  */
 
-const POST_HALF = 1.1;      // 两柱间的半距
-const HEIGHT = 3.0;
-/* 走到这个距离就算进门。
-   1.8 太苛刻：玩家被夹在边界上（半径 12.55）时，1.8m 只对应 ±8° 的弧，
-   门的正面宽度才 2.2m，等于要玩家精确对准一条缝。2.2 给到 ±10°，
-   仍然需要「朝着门走」这个意图，但不会因为差半步而进不去。 */
-const ENTER_DIST = 2.2;
-const RISE_TIME = 0.7;
-const SUNK = 3.6;           // 未升起时埋在地下的深度
+// edgeAnchor 在几何边界上，而角色胶囊会被 resolve 留出约 2.4m 安全边距。
+// 入口半径必须覆盖这段距离，否则玩家明明贴着边缘仍永远差半步进不去。
+const ENTER_DIST = 3.25;
+const RISE_TIME = 0.82;
+const SUNK = 2.8;
 
-/**
- * 门楣上的字。
- *
- * 肉鸽版这里是祝福字形（力/迅/血/远），四选一全靠它区分。现在只有一个出口，
- * 字换成**下一关的去向**（「进」，或终局的「终」）—— 做成贴图而不是几何形状，
- * 理由和当初一样：抽象图标要教，汉字不用。
- */
 function glyphTexture(char) {
   const canvas = document.createElement("canvas");
   canvas.width = 128;
   canvas.height = 128;
   const ctx = canvas.getContext("2d");
   ctx.fillStyle = "#e0301e";
-  ctx.font = "700 96px 'Songti SC', 'SimSun', 'Noto Serif CJK SC', serif";
+  ctx.font = "700 92px 'Songti SC', 'SimSun', 'Noto Serif CJK SC', serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(char, 64, 68);
+  ctx.fillText(char, 64, 67);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
 
-function buildGate(glyph) {
-  const group = new THREE.Group();
-  const stone = new THREE.MeshStandardMaterial({ color: PALETTE.STONE, roughness: 0.9, metalness: 0 });
+function portalProfile({ mode = "blackhole", variant = "warp" } = {}) {
+  if (mode === "schwarzschild" || mode === "ride") return null;
+  return {
+    key: `${mode}:${variant}`,
+    source: mode === "fall" ? "cable" : variant,
+    fireTint: mode === "fall" && variant === "fire",
+  };
+}
 
-  for (const sign of [-1, 1]) {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.19, HEIGHT, 10), stone);
-    post.position.set(sign * POST_HALF, HEIGHT / 2, 0);
-    post.castShadow = true;
-    group.add(post);
+function sourcePortalMaterial(profile) {
+  const material = createShadertoyPortalMaterial(profile.source);
+  if (profile.fireTint) {
+    material.uniforms.uRed.value.setHex(0xf03a1e);
+    material.uniforms.uRedDark.value.setHex(0x5f0904);
   }
+  return material;
+}
 
-  const lintel = new THREE.Mesh(new THREE.BoxGeometry(POST_HALF * 2 + 0.7, 0.24, 0.34), stone);
-  lintel.position.y = HEIGHT + 0.1;
-  lintel.castShadow = true;
-  group.add(lintel);
+function isSoftwareRenderer(renderer) {
+  try {
+    const gl = renderer.getContext();
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    const name = String(gl.getParameter(info?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER));
+    return /swiftshader|llvmpipe|software/i.test(name);
+  } catch {
+    return false;
+  }
+}
 
-  /* 朱红帷幕：门「是活的、可以进」的唯一提示。
-     depthWrite 关掉 —— 半透明面片写深度会让 npr.js 的深度边缘检测
-     在它周围描一圈假轮廓。 */
-  const veil = new THREE.Mesh(
-    new THREE.PlaneGeometry(POST_HALF * 2, HEIGHT - 0.3),
-    new THREE.MeshBasicMaterial({
-      color: PALETTE.RED,
+function buildPortal(glyph, {
+  mode = "blackhole",
+  variant = "warp",
+  action,
+  blackHoleEffect = null,
+  sourceMaterial = null,
+  sourcePortalKey = null,
+} = {}) {
+  const group = new THREE.Group();
+  const portalRoot = new THREE.Group();
+  const isFall = mode === "fall";
+  const isSchwarzschild = mode === "schwarzschild";
+  if (isSchwarzschild) {
+    const portalMaterial = new THREE.MeshBasicMaterial({
+      map: blackHoleEffect.texture,
+      color: 0xffffff,
       transparent: true,
-      opacity: 0.3,
+      opacity: 0,
       depthWrite: false,
       side: THREE.DoubleSide,
-    })
-  );
-  veil.position.y = (HEIGHT - 0.3) / 2;
-  group.add(veil);
+      toneMapped: false,
+    });
+    const surface = new THREE.Mesh(new THREE.CircleGeometry(0.5, 128), portalMaterial);
+    surface.name = "schwarzschild-event-horizon";
+    surface.renderOrder = -2;
+    portalRoot.add(surface);
+    group.add(portalRoot);
+    group.userData.exitPortal = true;
+    return {
+      group,
+      portalRoot,
+      portalMaterial,
+      surface,
+      blackHoleEffect,
+      materials: [portalMaterial],
+      mode,
+      variant,
+      embedded: true,
+      action: action || "走入事件视界 · 下一关",
+    };
+  }
+  portalRoot.position.y = isFall ? 0.08 : 1.58;
+  if (isFall) portalRoot.rotation.x = -Math.PI / 2;
+  group.add(portalRoot);
 
-  const glyphMat = new THREE.MeshBasicMaterial({
+  // 清场后看见的洞口本身就是对应的 ShaderToy，不再挂一张近似噪声皮。
+  // fall 始终用 MfVfz3 隧道算法，仅按章节调红色温度；普通裂隙直接用 variant。
+  const profile = portalProfile({ mode, variant });
+  const portalMaterial = sourceMaterial || sourcePortalMaterial(profile);
+  const surface = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 3.1, 1, 1), portalMaterial);
+  surface.renderOrder = 5;
+  portalRoot.add(surface);
+
+  const ringMaterial = new THREE.MeshBasicMaterial({
+    color: PALETTE.RED,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.37, 0.055, 10, 72), ringMaterial);
+  portalRoot.add(ring);
+
+  const echoMaterial = new THREE.MeshBasicMaterial({
+    color: PALETTE.STONE,
+    transparent: true,
+    opacity: 0.32,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  });
+  const echo = new THREE.Mesh(new THREE.TorusGeometry(1.58, 0.018, 8, 72), echoMaterial);
+  portalRoot.add(echo);
+
+  /* 地面洞给一束很薄的竖向朱光：远处先看见方向，走近才看见洞口细节。
+     黑洞本身不发这根光柱，竖直圆环已经能从竞技场另一端读出来。 */
+  let beacon = null;
+  let beaconMaterial = null;
+  if (isFall) {
+    beaconMaterial = new THREE.MeshBasicMaterial({
+      color: PALETTE.RED,
+      transparent: true,
+      opacity: 0.075,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 1.3, 6.0, 24, 1, true), beaconMaterial);
+    beacon.position.y = 3;
+    group.add(beacon);
+  }
+
+  const glyphMaterial = new THREE.SpriteMaterial({
     map: glyphTexture(glyph),
     transparent: true,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    toneMapped: false,
   });
-  const glyphMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), glyphMat);
-  glyphMesh.position.y = HEIGHT + 0.75;
-  group.add(glyphMesh);
+  const glyphSprite = new THREE.Sprite(glyphMaterial);
+  glyphSprite.position.y = isFall ? 2.55 : 3.55;
+  glyphSprite.scale.set(0.82, 0.82, 1);
+  group.add(glyphSprite);
 
-  return { group, materials: [stone, veil.material, glyphMat] };
+  group.userData.exitPortal = true;
+  return {
+    group,
+    portalRoot,
+    portalMaterial,
+    ring,
+    echo,
+    beacon,
+    glyphSprite,
+    materials: [portalMaterial, ringMaterial, echoMaterial, glyphMaterial, beaconMaterial].filter(Boolean),
+    sourcePortalKey,
+    mode,
+    variant,
+    action: action || (isFall ? "跃入裂隙 · 下一关" : "走入黑洞 · 下一关"),
+  };
 }
 
 export class ExitField {
-  constructor(threeScene) {
+  constructor(threeScene, renderer) {
     this.threeScene = threeScene;
+    this.renderer = renderer;
     this.group = new THREE.Group();
     this.group.name = "gates";
     threeScene.add(this.group);
     this.gates = [];
     this.open = false;
     this.rise = 0;
+    this.time = 0;
+    this._entry = new THREE.Vector3();
+    this.preparedBlackHole = null;
+    this.preparedPortals = new Map();
   }
 
-  /**
-   * 清场之后调用一次。
-   *
-   * ── 只升**一扇** ──
-   * 肉鸽版按 exits 的长度升 2~3 扇。线性关卡没有分支，多升的门会读成
-   * "还有别的路"，那是假的。取 exits 的第一个方位当出口 ——
-   * 场景 spec 里那些 bearing 是绕开了柱子和断墙实测过的空档，直接复用。
-   *
-   * @param label 门楣上的字。终局那关传「终」，其余传「进」。
-   */
-  present(stage, label = "进") {
-    this.clear();
-    const exits = stage.spec.exits ?? [];
-    if (!exits.length) {
-      this.open = false;
+  /** 在主渲染器上下文里把所有会出现的世界空间洞口一次编译完。 */
+  async prewarmPortals(camera, renderTarget, exits = []) {
+    const probe = new THREE.Group();
+    const geometry = new THREE.PlaneGeometry(2, 2);
+    for (const options of exits) {
+      const profile = portalProfile(options);
+      if (!profile || this.preparedPortals.has(profile.key)) continue;
+      const material = sourcePortalMaterial(profile);
+      this.preparedPortals.set(profile.key, material);
+      probe.add(new THREE.Mesh(geometry, material));
+    }
+    if (!probe.children.length) {
+      geometry.dispose();
       return;
     }
-    const anchor = stage.edgeAnchor(exits[0].bearing);
-    const built = buildGate(label);
-    built.group.position.set(anchor.x, anchor.y - SUNK, anchor.z);
-    built.group.rotation.y = anchor.yaw;
+    this.renderer.setRenderTarget(renderTarget);
+    const compiling = this.renderer.compileAsync(probe, camera, this.threeScene);
+    this.renderer.setRenderTarget(null);
+    try {
+      await compiling;
+    } finally {
+      geometry.dispose();
+      probe.clear();
+    }
+  }
+
+  /** 在首屏 loading 尚未揭幕时编译 200 步曲线积分和完整 bloom 链。 */
+  prepare(options = {}) {
+    if (options.mode !== "schwarzschild" || this.preparedBlackHole || !this.renderer) return;
+    const requested = new URLSearchParams(location.search).get("blackHoleQuality");
+    const automated = typeof navigator !== "undefined" &&
+      (navigator.webdriver || /HeadlessChrome/i.test(navigator.userAgent));
+    const software = !requested && (automated || isSoftwareRenderer(this.renderer));
+    const quality = requested || (automated ? "headless" : software ? "low" : "medium");
+    this.preparedBlackHole = createBlackHoleTexture(this.renderer, {
+      preset: options.preset || "broadDisk",
+      quality,
+      size: quality === "high" ? 640 : automated ? 96 : software ? 256 : quality === "low" ? 384 : 512,
+      bloom: 1,
+    });
+    if (software) console.info(
+      automated
+        ? "[blackhole] 自动化软件光栅：96px / 48 steps"
+        : "[blackhole] 软件光栅：保留曲线积分，降至 256px / 120 steps"
+    );
+    this.preparedBlackHole.update(0);
+  }
+
+  present(stage, label = "进", options = {}) {
+    this.clear();
+    const exits = stage.spec.exits ?? [];
+    if (!exits.length) return;
+
+    const landmark = options.landmark ? stage.landmark?.(options.landmark) : null;
+    const bearing = landmark?.bearing ?? exits[0].bearing;
+    const anchor = stage.edgeAnchor(bearing);
+    let blackHoleEffect = null;
+    if (options.mode === "schwarzschild") {
+      this.prepare(options);
+      blackHoleEffect = this.preparedBlackHole;
+      this.preparedBlackHole = null;
+    }
+    const profile = portalProfile(options);
+    const sourceMaterial = profile
+      ? (this.preparedPortals.get(profile.key) || sourcePortalMaterial(profile))
+      : null;
+    if (profile) this.preparedPortals.delete(profile.key);
+    const built = buildPortal(label, {
+      ...options,
+      blackHoleEffect,
+      sourceMaterial,
+      sourcePortalKey: profile?.key ?? null,
+    });
+    built.group.position.set(anchor.x, anchor.y - (built.embedded ? 0 : SUNK), anchor.z);
+    if (built.embedded && landmark) {
+      /* group 仍在可行走边缘，供触发判定和自动测试使用；真正的视界是它的子节点，
+         精确平移到大红环中心。这样玩家先走到平台边，再被吸出边界穿进远处红环。 */
+      built.portalRoot.position.copy(landmark.position).sub(built.group.position);
+      built.portalRoot.quaternion.copy(landmark.quaternion);
+      if (landmark.planeAxis === "x") {
+        built.portalRoot.quaternion.multiply(
+          new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2)
+        );
+      }
+      built.portalDiameter = landmark.portalDiameter;
+      built.portalRoot.scale.setScalar(landmark.portalDiameter * 0.025);
+    } else {
+      built.group.rotation.y = anchor.yaw;
+      built.group.scale.setScalar(0.12);
+    }
     this.group.add(built.group);
-    this.gates.push({ ...built, label, anchor });
+    this.gates.push({ ...built, label, anchor, triggered: false });
     this.open = true;
     this.rise = 0;
+    this.time = 0;
   }
 
   clear() {
     for (const gate of this.gates) {
       this.group.remove(gate.group);
-      gate.group.traverse((o) => {
-        if (o.isMesh) o.geometry?.dispose();
+      gate.group.traverse((object) => {
+        if (object.isMesh) object.geometry?.dispose();
       });
-      for (const m of gate.materials) {
-        m.map?.dispose();
-        m.dispose();
+      for (const material of gate.materials) {
+        if (gate.sourcePortalKey && material === gate.portalMaterial) {
+          // 保留已编译的程序供后续同配色洞口复用；只拆本关的几何和 UI 材质。
+          this.preparedPortals.set(gate.sourcePortalKey, material);
+          continue;
+        }
+        // Schwarzschild 输出贴图属于它自己的 render target；由 effect.dispose()
+        // 统一释放，避免材质与离屏管线重复销毁同一张 GPU 纹理。
+        if (!gate.blackHoleEffect) material.map?.dispose();
+        material.dispose();
       }
+      gate.blackHoleEffect?.dispose();
     }
     this.gates.length = 0;
     this.open = false;
     this.rise = 0;
+    this.time = 0;
   }
 
-  /**
-   * @returns 走进出口了没有（true / false）。
-   *          升起动画没放完之前不判定 —— 否则清场瞬间恰好站在门口会被直接吸走。
-   */
-  update(dt, playerPos) {
-    if (!this.open) return false;
+  #step(dt, playerPos, allowEnter) {
+    if (!this.open) return null;
+    this.time += dt;
 
     if (this.rise < 1) {
       this.rise = Math.min(1, this.rise + dt / RISE_TIME);
-      // 缓出：起步快、临门一脚慢，读起来是「顶开石头升上来」
-      const k = 1 - (1 - this.rise) ** 3;
-      for (const gate of this.gates) {
-        gate.group.position.y = gate.anchor.y - SUNK * (1 - k);
-      }
-      return false;
     }
+    const k = 1 - (1 - this.rise) ** 3;
 
     for (const gate of this.gates) {
-      const d = Math.hypot(playerPos.x - gate.anchor.x, playerPos.z - gate.anchor.z);
-      if (d < ENTER_DIST) return true;
+      if (gate.embedded) {
+        // 真机继续动画；自动化的 48-step 软件光栅版本在吸入开始后冻结最后一帧，
+        // 否则它和全屏转场同时跑会把状态机的 0.9 秒拖成几十秒。
+        if (!gate.triggered || gate.blackHoleEffect.stepCount > 48) {
+          gate.blackHoleEffect.update(this.time);
+        }
+        gate.portalMaterial.opacity = k;
+        gate.portalRoot.scale.setScalar(gate.portalDiameter * (0.025 + 0.975 * k));
+      } else {
+        gate.group.position.y = gate.anchor.y - SUNK * (1 - k);
+        gate.group.scale.setScalar(0.12 + k * 0.88);
+        if (gate.portalMaterial.uniforms.uTime) gate.portalMaterial.uniforms.uTime.value = this.time;
+        if (gate.portalMaterial.uniforms.iTime) gate.portalMaterial.uniforms.iTime.value = this.time;
+        gate.portalMaterial.uniforms.uOpen.value = k;
+        gate.ring.rotation.z = this.time * (gate.mode === "fall" ? -0.62 : 0.42);
+        gate.echo.rotation.z = -this.time * 0.24;
+        gate.ring.material.opacity = 0.68 + Math.sin(this.time * 2.6) * 0.18;
+      }
+      if (gate.beacon) gate.beacon.material.opacity = (0.055 + Math.sin(this.time * 1.8) * 0.018) * k;
+      if (gate.glyphSprite) gate.glyphSprite.material.opacity = k * (0.72 + Math.sin(this.time * 2.1) * 0.18);
     }
-    return false;
+
+    if (!allowEnter || this.rise < 1) return null;
+    for (const gate of this.gates) {
+      if (gate.triggered) continue;
+      const d = Math.hypot(playerPos.x - gate.anchor.x, playerPos.z - gate.anchor.z);
+      if (d < ENTER_DIST) {
+        gate.triggered = true;
+        return gate;
+      }
+    }
+    return null;
   }
 
-  /** 离玩家最近的出口（用来在 HUD 上提示）。 */
-  nearest(playerPos, radius = 5.5) {
+  /** 推进开启动画并在玩家进入时返回那一个 portal。 */
+  update(dt, playerPos) {
+    return this.#step(dt, playerPos, true);
+  }
+
+  /** 进入演出已经接管判定后，只让 portal 自己继续运动。 */
+  animate(dt, playerPos) {
+    this.#step(dt, playerPos, false);
+  }
+
+  entryPose(gate) {
+    if (!gate) return null;
+    gate.portalRoot.updateWorldMatrix(true, false);
+    gate.portalRoot.getWorldPosition(this._entry);
+    return {
+      position: this._entry.clone(),
+      yaw: gate.anchor.yaw,
+      mode: gate.mode,
+      variant: gate.variant,
+      action: gate.action,
+    };
+  }
+
+  nearest(playerPos, radius = 7.5) {
     let best = null;
     let bestDist = radius;
     for (const gate of this.gates) {
@@ -191,6 +409,10 @@ export class ExitField {
 
   dispose() {
     this.clear();
+    this.preparedBlackHole?.dispose();
+    this.preparedBlackHole = null;
+    for (const material of this.preparedPortals.values()) material.dispose();
+    this.preparedPortals.clear();
     this.threeScene.remove(this.group);
   }
 }

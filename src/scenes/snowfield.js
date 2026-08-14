@@ -72,6 +72,8 @@ export default {
 
     /* 巨大朱红圆日，压在地平线上。radius 要够远：它在筒壁之外，
        否则会被 ground.wall 挡住。 */
-    { shape: "disc", bearing: 180, radius: 52, size: 44, height: 15, color: PALETTE.RED, backdrop: true, collider: "none" },
+    /* 放在远端黑色边界墙内侧：越过半径 30 的墙会被深度遮住，只剩墙顶以上
+       的一道红色月牙。这里仍在所有碑石之后，但能完整还原概念图里的红日。 */
+    { shape: "disc", bearing: 180, radius: 17, size: 24, height: 12, color: PALETTE.RED, backdrop: true, collider: "none" },
   ],
 };

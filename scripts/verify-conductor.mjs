@@ -21,7 +21,7 @@
  */
 
 import { Conductor, judge, JUDGE } from "../src/conductor.js";
-import { CHARTS, ChartPlayer, chartFor } from "../src/chart.js";
+import { CHARTS, ChartPlayer, chartFor, chartStartBeat } from "../src/chart.js";
 
 /* ── 假 AudioContext ──
  * 只需要 currentTime / state / outputLatency 三个字段，外加一个能建
@@ -164,7 +164,7 @@ console.log("\n[判定窗口]");
   check("perfect 边界", judge(JUDGE.perfect) === "perfect" && judge(JUDGE.perfect + 1e-6) === "good");
   check("good 边界", judge(JUDGE.good) === "good" && judge(JUDGE.good + 1e-6) === "late");
   check("late 之外 = 没接住（null）", judge(JUDGE.late + 1e-6) === null);
-  check("窗口宽到"不难"（perfect ≥ ±80ms）", JUDGE.perfect >= 0.08, `${JUDGE.perfect * 1000}ms`);
+  check("窗口宽到「不难」（perfect ≥ ±80ms）", JUDGE.perfect >= 0.08, `${JUDGE.perfect * 1000}ms`);
 
   // beatError：离最近整拍的偏差，两侧都要能读
   const ctx = fakeContext();
@@ -179,27 +179,27 @@ console.log("\n[判定窗口]");
 /* ══════════ 五、谱面倒推：命中必须落在谱面写的那一拍 ══════════ */
 console.log("\n[谱面倒推]");
 {
-  /* 这一条是整套设计的核心。谱面声明"第 8 拍挨打"，系统倒推起手时长；
+  /* 这一条是整套设计的核心。谱面声明“第 n 格落重音”，系统倒推起手时长；
      如果倒推错了，Boss 会在别的拍上砸下来，而音乐照旧 —— 那就是
      "打斗和配乐不吻合"的全部成因。 */
   const ctx = fakeContext();
-  const c = new Conductor(ctx).load(fakeBuffer(), { bpm: 120 });
+  const c = new Conductor(ctx).load(fakeBuffer(), { bpm: 280, beatsPerBar: 8 });
   c.start(0);
-  const player = new ChartPlayer(CHARTS.b1, c);
+  const player = new ChartPlayer(CHARTS.b1, c, { startBeat: 16, loop: false });
 
   check("谱面按拍升序", (() => {
     const bs = player.events.map((e) => e.beat);
     return bs.every((b, i) => i === 0 || b >= bs[i - 1]);
   })(), `${player.events.length} 个事件`);
 
-  check("volley 被展开", player.events.length > CHARTS.b1.events.length,
-    `原始 ${CHARTS.b1.events.length} → 展开 ${player.events.length}`);
+  check("单轮事件数与谱面一致", player.events.length === CHARTS.b1.events.length,
+    `${player.events.length} 个重音`);
 
   /* 逐帧跑一遍，记录每一发"起手时刻 + 算出来的起手时长"，
      核对 起手时刻 + 起手时长 是否等于谱面拍的时刻。 */
   const fired = [];
   const FPS = 60;
-  const totalBeats = player.events[player.events.length - 1].beat + 8;
+  const totalBeats = player.startBeat + player.events[player.events.length - 1].beat + 8;
   const frames = Math.ceil((totalBeats * c.secondsPerBeat) * FPS);
   for (let i = 0; i < frames; i += 1) {
     ctx.advance(1 / FPS);
@@ -209,6 +209,7 @@ console.log("\n[谱面倒推]");
         beat: cue.beat,
         firedAt: c.songTime,
         windup: cue.windup,
+        lead: cue.lead ?? CHARTS.b1.lead,
         landsAt: c.songTime + cue.windup,
         wantAt: c.timeOfBeat(cue.beat),
       });
@@ -232,7 +233,7 @@ console.log("\n[谱面倒推]");
 
   /* 提前量：起手不该比 lead 拍更早。太早的话红光亮着老半天，
      预警就失去了"就是现在"的意义。 */
-  const tooEarly = fired.filter((f) => (f.wantAt - f.firedAt) > (CHARTS.b1.lead + 0.5) * c.secondsPerBeat);
+  const tooEarly = fired.filter((f) => (f.wantAt - f.firedAt) > (f.lead + 0.5) * c.secondsPerBeat);
   check("起手不早于提前量", tooEarly.length === 0, `${tooEarly.length} 发过早`);
 }
 
@@ -240,9 +241,9 @@ console.log("\n[谱面倒推]");
 console.log("\n[预警强度]");
 {
   const ctx = fakeContext();
-  const c = new Conductor(ctx).load(fakeBuffer(), { bpm: 120 });
+  const c = new Conductor(ctx).load(fakeBuffer(), { bpm: 280, beatsPerBar: 8 });
   c.start(0);
-  const player = new ChartPlayer(CHARTS.b1, c);
+  const player = new ChartPlayer(CHARTS.b1, c, { startBeat: 16, loop: false });
 
   check("无攻击时预警为 0", player.tellStrength === 0);
 
@@ -295,24 +296,27 @@ console.log("\n[谱面体检]");
     const ctx = fakeContext();
     const c = new Conductor(ctx).load(fakeBuffer(), spec);
     c.start(0);
-    const p = new ChartPlayer(spec, c);
+    const startBeat = chartStartBeat(c, spec.introBars);
+    const p = new ChartPlayer(spec, c, { startBeat, loop: false });
     const beats = p.events.map((e) => e.beat);
     const gaps = beats.slice(1).map((b, i) => b - beats[i]);
+    gaps.push(spec.loopLength - beats.at(-1) + beats[0]);
     const minGap = Math.min(...gaps);
-    const span = beats[beats.length - 1] - beats[0];
+    const span = spec.loopLength;
 
-    /* 最小间隔 2 拍 = 1 秒。比这更密的话，上一发的收招（1.15s）
-       还没走完下一发就起手了 —— 那不是难，是 Boss 在抽搐。 */
-    check(`${id} 最小间隔 ≥ 2 拍`, minGap >= 2, `min=${minGap} 拍`);
-    check(`${id} 有留白（存在 ≥ 5 拍的间隙）`, gaps.some((g) => g >= 5),
-      `最大间隙 ${Math.max(...gaps)} 拍`);
-    check(`${id} 时长合理（${(span * c.secondsPerBeat / 60).toFixed(1)} 分钟）`,
-      span * c.secondsPerBeat >= 60 && span * c.secondsPerBeat <= 300,
-      `${(span * c.secondsPerBeat).toFixed(0)}s / ${p.events.length} 招`);
+    /* 280 BPM 下 12 格 ≈ 2.57s。再密就会和上一招收势重叠。 */
+    check(`${id} 最小间隔 ≥ 12 格`, minGap >= 12, `min=${minGap} 格`);
+    check(`${id} 每招之间都有输出窗`, gaps.every((g) => g >= 12),
+      `最大间隔 ${Math.max(...gaps)} 格`);
+    check(`${id} 单轮时长合理（${(span * c.secondsPerBeat).toFixed(1)}s）`,
+      span * c.secondsPerBeat >= 10 && span * c.secondsPerBeat <= 30,
+      `${(span * c.secondsPerBeat).toFixed(1)}s / ${p.events.length} 招`);
 
-    const bad = p.events.filter((e) => !["slam", "sweep", "charge"].includes(e.move));
+    const bad = p.events.filter((e) => !["native", "bite", "slam", "sweep", "charge"].includes(e.move));
     check(`${id} 招式名全部有效`, bad.length === 0,
       bad.length ? `未知招式 ${bad.map((e) => e.move).join(",")}` : "");
+    check(`${id} 入场后从小节线启动`, startBeat % spec.beatsPerBar === 0,
+      `start=${startBeat}`);
   }
 
   check("chartFor 认得三场 Boss",

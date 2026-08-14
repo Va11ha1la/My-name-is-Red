@@ -1,0 +1,2 @@
+public/models/** filter=lfs diff=lfs merge=lfs -text
+tools/mocap/in2/** filter=lfs diff=lfs merge=lfs -text

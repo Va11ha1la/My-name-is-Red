@@ -11,7 +11,7 @@
   #view { position:absolute; inset:0; }
   canvas { display:block; width:100%; height:100%; }
 
-  #panel { position:absolute; top:0; right:0; width:290px; height:100%;
+  #panel { position:absolute; top:0; right:0; width:318px; height:100%;
     background:rgba(18,15,13,.92); border-left:1px solid #2e2823; padding:14px 16px;
     overflow-y:auto; backdrop-filter:blur(6px); }
   h1 { font-size:15px; margin:0 0 2px; letter-spacing:.06em; }
@@ -26,6 +26,7 @@
   button:hover { background:#332b25; border-color:#4d423a; }
   button.on { background:var(--red); border-color:var(--red); color:#fff; }
   button.wide { flex:1 1 100%; }
+  button:disabled { opacity:.38; cursor:default; }
 
   label.field { display:block; margin-bottom:9px; }
   label.field span { display:flex; justify-content:space-between; color:#a89e94; font-size:11px; margin-bottom:3px; }
@@ -35,6 +36,20 @@
 
   #timeline { width:100%; margin:2px 0 10px; accent-color:var(--red); }
   #tstat { display:flex; justify-content:space-between; color:#8b8178; font-size:11px; margin-bottom:8px; }
+
+  #paramcount { float:right; color:#d5ccc3; letter-spacing:0; text-transform:none; }
+  .param-group { margin:0 0 13px; padding:9px 9px 2px; border:1px solid #302923;
+    border-radius:4px; background:rgba(255,255,255,.018); }
+  .param-group h3 { margin:0 0 8px; color:#d5ccc3; font-size:11px; font-weight:600;
+    letter-spacing:.08em; }
+  .param-empty { color:#756c64; font-size:11px; padding:8px 0 4px; }
+  .param-actions { margin-bottom:10px; }
+  .param-actions button { font-size:11px; padding:4px 7px; }
+  #polish-scope { float:right; color:#756c64; letter-spacing:0; text-transform:none; }
+  #polish-scope.ready { color:#ff9b82; }
+  .experiment { margin:0 0 12px; padding:10px 10px 5px; border:1px solid #553128;
+    border-radius:4px; background:linear-gradient(180deg,rgba(216,50,30,.08),rgba(255,255,255,.015)); }
+  .experiment .hint { margin:7px 0 3px; }
 
   .hint { color:#7c736b; font-size:11px; line-height:1.7; margin-top:4px; }
   .hint kbd { background:#241f1b; border:1px solid #3a322c; border-radius:2px;
@@ -54,6 +69,37 @@
 
   <h2>技能</h2>
   <div class="row" id="skills"></div>
+
+  <h2>技能参数 <span id="paramcount"></span></h2>
+  <div class="row param-actions">
+    <button id="param-reset">恢复默认</button>
+    <button id="param-copy">复制 JSON</button>
+  </div>
+  <div id="params"></div>
+
+  <h2>对齐实验 <span id="polish-scope">雷池</span></h2>
+  <div class="experiment">
+    <div class="row">
+      <button id="polish" class="wide on">增强开启 · 点击看原版</button>
+    </div>
+    <label class="field">
+      <span>动态局部光 <b id="polish-light-val">1.00×</b></span>
+      <input class="polish-control" type="range" id="polish-light" min="0" max="220" value="85">
+    </label>
+    <label class="field">
+      <span>粒子发射频率 <b id="polish-particles-val">1.00×</b></span>
+      <input class="polish-control" type="range" id="polish-particles" min="0" max="220" value="80">
+    </label>
+    <label class="field">
+      <span>场地纹理密度 <b id="polish-texture-val">1.00×</b></span>
+      <input class="polish-control" type="range" id="polish-texture" min="0" max="180" value="72">
+    </label>
+    <label class="field">
+      <span>余波节拍 <b id="polish-pulse-val">1.50 Hz</b></span>
+      <input class="polish-control" type="range" id="polish-pulse" min="35" max="320" value="150">
+    </label>
+    <p class="hint">增强样例已覆盖雷池、电弧、光矛、熔核与星落，分别对齐领域、链击、贯穿、喷发和天降重击的层级节奏；主游戏不受影响。</p>
+  </div>
 
   <h2>时间</h2>
   <input type="range" id="timeline" min="0" max="1000" value="0">
@@ -104,7 +150,8 @@
     左键拖 = 转视角<br>
     滚轮 = 缩放<br>
     <kbd>空格</kbd> 播放/暂停　<kbd>R</kbd> 重放<br>
-    <kbd>1</kbd>–<kbd>4</kbd> 切技能　<kbd>←→</kbd> 逐帧
+    <kbd>1</kbd>–<kbd>4</kbd> 切技能　<kbd>←→</kbd> 逐帧<br>
+    暂停时拖动技能参数也会立即重算当前帧
   </p>
   <div id="err"></div>
 </div>

@@ -13,6 +13,7 @@ refs/
 # 依赖和构建产物：可重现，不入库
 node_modules/
 dist/
+dist-parkour/
 export/
 tmp/
 nul
@@ -23,8 +24,16 @@ shots/
 # 模型：147MB 的 GLB。它们是**资产不是代码**，
 # 而且改动频��极低 —— 入库会让每次 clone 都拖 147MB。
 # 如果要版本化，应该走 Git LFS 或单独的资产仓库。
-public/models/
 backup/
+
+# Local debug, agent state, and disposable outputs.
+.claude/
+.tmp-reference2/
+artifacts/
+.codex-vite.stderr.log
+.codex-vite.stdout.log
+.tmp-vite-*.log
+vite-*.log
 
 # 散在根目录的一次性验收截图
 shot-*.png

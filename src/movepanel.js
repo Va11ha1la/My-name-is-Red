@@ -86,14 +86,17 @@ export class MovePanel {
   update({
     riding = false, morphing = false, bikeState = "human",
     wallReady = false, cooldownOf = null, gliding = false, handKey = null,
-    warming = false,
+    warming = false, casting = false, unlockedOf = null,
   } = {}) {
     for (const { move, button } of this.buttons) {
+      const locked = unlockedOf ? !unlockedOf(move) : false;
+      if (button.hidden !== locked) button.hidden = locked;
+      if (locked) continue;
       /* needsWall 的招式（墙跑）在附近没墙时必须灰掉。
        * 这类「有前置条件」的招式是面板最容易翻车的地方 —— 一个亮着但点了
        * 没反应的按钮，玩家会以为是 bug。
        *
-       * 导入技能有冷却，同理：冷却中点了不会有反应，必须灰掉，
+       * 基础动作和导入技能都有冷却，同理：冷却中点了不会有反应，必须灰掉，
        * 而且把剩余秒数写在键位那一格上 —— 玩家要知道还要等多久。 */
       const cooling = cooldownOf ? cooldownOf(move) : 0;
       // 骑乘中只留下车按钮可点，其余战斗招式全灰 —— 和摩托形态同一条规矩
@@ -104,11 +107,13 @@ export class MovePanel {
       /* 导入技能的着色器还在预热：点了会撞上编译卡顿，先灰掉。
          只影响开局那几秒，而且换来的是"第一次放技能不顿"。 */
       const notWarm = warming && move.id.startsWith("cast_");
+      // 施法动作整段是硬直：面板也跟着灰，避免点了另一招把当前施法顶掉。
+      const castBlocked = casting && move.combat;
       /* 换武器的按钮 combat: false，所以骑车时不会被 riding 灰掉 ——
        * 车载那两件正是要在车上换的。这一条不需要额外判断，
        * combat 标记本身就表达了"这是不是战斗动作"。 */
       const blocked = morphing || (riding && move.combat) || glideBlocked || wrongWeapon
-        || notWarm || (move.needsWall && !wallReady) || cooling > 0;
+        || notWarm || castBlocked || (move.needsWall && !wallReady) || cooling > 0;
       if (cooldownOf) {
         const key = button.querySelector(".mv-key");
         const text = cooling > 0 ? `${cooling.toFixed(1)}s` : move.badge;
@@ -120,6 +125,10 @@ export class MovePanel {
         const node = button.querySelector(".mv-label");
         if (node.textContent !== label) node.textContent = label;
       }
+    }
+    for (const section of this.root.querySelectorAll("section")) {
+      const visible = [...section.querySelectorAll("button.move")].some((b) => !b.hidden);
+      section.hidden = !visible;
     }
   }
 

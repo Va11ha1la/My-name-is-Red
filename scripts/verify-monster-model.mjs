@@ -6,7 +6,7 @@
  *   1. 模型到底接管了没有 —— 没接管时贴片还在，远景里两者轮廓都是"一只独眼怪"
  *   2. 贴片有没有真的让位 —— 两个都显示时它们在同一个位置重叠，看起来只有一个
  *   3. 锚点还在不在被相机压平 —— 模型正对相机和模型面朝来路，正视图下几乎一样
- *   4. 激光是不是从眼睛射出 —— 远景 175m 外，从眼睛射还是从肚子射差几个像素
+ *   4. 激光是不是从眼睛射出 —— 近桥巨物必须让红眼和光束起点严格重合
  *
  * 而且模型是**异步**到的：Node 里跑 highway.js 时 GLTFLoader 拿 `/models/...`
  * 会 Invalid URL（没有 origin），只能走浏览器。verify-highway-hazards.mjs 那边
@@ -23,6 +23,7 @@
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { decodePng } from "./lib/png.mjs";
 
 const URL_ARG = process.argv[2] || "http://127.0.0.1:5197/?scene=highway";
 const PROFILE = join(tmpdir(), "mecha-monster-profile");
@@ -150,8 +151,10 @@ async function main() {
 
   /* ── 2. 尺度 ── */
   ok(
-    Math.abs(state.modelHeight - 19) < 1.5,
-    "模型世界高度 ≈ 19m（对齐贴片的等效高度）",
+    /* 90m —— 角冠和双手可以越过画面边缘，胸腔与独眼仍压在桥尽头。
+     * 这里量资产世界高度；眼骨/激光高度由下方独立判据负责。 */
+    Math.abs(state.modelHeight - 90) < 8,
+    "模型世界高度 ≈ 90m（近桥笼罩构图）",
     `${state.modelHeight}m`
   );
 
@@ -161,25 +164,39 @@ async function main() {
   const q = state.anchorQuat;
   const isIdentity = Math.abs(q[0]) < 1e-3 && Math.abs(q[1]) < 1e-3 && Math.abs(q[2]) < 1e-3 && Math.abs(Math.abs(q[3]) - 1) < 1e-3;
   ok(isIdentity, "锚点不再被相机压平（模型有正反面，贴片没有）", `quat [${q.join(", ")}]`);
+  /* 朝向必须量**模型正面在世界里指向哪**，不能量 rotation.y 的值 ——
+   * 第一版断言 `yaw == −π/2` 时那条验证是过的，而实测背面朝玩家。
+   * 判据查实现、不查结果，正是那次装反的根因。 */
+  const facing = await evaluate(`(() => {
+    const model = window.__scene.getObjectByName("infernal-road-devourer-3d");
+    if (!model) return JSON.stringify(null);
+    const q = new window.__THREE.Quaternion();
+    model.getWorldQuaternion(q);
+    // 模型的正面 = 局部 +X（骨架迁移时对齐过）
+    const f = new window.__THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    return JSON.stringify({ fx: +f.x.toFixed(3), fz: +f.z.toFixed(3) });
+  })()`);
   ok(
-    Math.abs(state.modelYaw + Math.PI / 2) < 1e-3,
-    "模型自己面朝来路（绕 Y −90°）",
-    `yaw ${state.modelYaw}`
+    Boolean(facing) && facing.fz < -0.7,
+    "模型正面朝向玩家（世界 −Z 方向）",
+    facing ? `正面 (${facing.fx}, 0, ${facing.fz})` : "取不到朝向"
   );
 
   /* ── 4. 动画在跑 ──
    * 「动画有没有在跑」是**时间上**的判据。一张静止的图里，
    * 播着 idle 的怪物和一尊雕像长得一模一样。隔帧采同一根骨头的世界坐标。 */
   const SAMPLE = `(() => {
-    const model = window.__scene.getObjectByName("infernal-road-devourer-3d");
+    const scene = window.__scene;
+    if (!scene) return JSON.stringify(null);
+    const model = scene.getObjectByName("infernal-road-devourer-3d");
     if (!model) return JSON.stringify(null);
     let bone = null;
     model.traverse((o) => { if (o.isBone && o.name === "Head") bone = o; });
     if (!bone) return JSON.stringify(null);
     bone.updateWorldMatrix(true, false);
     const p = bone.getWorldPosition(new window.__THREE.Vector3());
-    // 减掉锚点位置：锚点每帧跟着玩家走 175m，不减的话测的是"玩家在动"
-    const anchor = window.__scene.getObjectByName("highway-sky-anchor").position;
+    // 减掉锚点位置：锚点每帧跟着玩家走，不减的话测的是"玩家在动"
+    const anchor = scene.getObjectByName("highway-sky-anchor").position;
     return JSON.stringify([+(p.x - anchor.x).toFixed(4), +(p.y - anchor.y).toFixed(4), +(p.z - anchor.z).toFixed(4)]);
   })()`;
   const a = await evaluate(SAMPLE);
@@ -187,9 +204,9 @@ async function main() {
   const b = await evaluate(SAMPLE);
   if (a && b) {
     const drift = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    ok(drift > 1e-4, "idle 动画在跑（头骨相对锚点在动）", `0.7s 位移 ${drift.toFixed(4)}m`);
+    ok(drift < 1e-4, "怪物固定在稳定姿势（没有循环回首帧的瞬移）", `0.7s 位移 ${drift.toFixed(4)}m`);
   } else {
-    ok(false, "idle 动画在跑（头骨相对锚点在动）", "取不到 Head 骨");
+    ok(false, "怪物固定在稳定姿势（没有循环回首帧的瞬移）", "取不到 Head 骨");
   }
 
   /* ── 4.5 让三招跑起来 ──
@@ -242,31 +259,55 @@ async function main() {
       if (!b || !b.visible) return JSON.stringify(null);
       const model = scene.getObjectByName("infernal-road-devourer-3d");
       const anchor = scene.getObjectByName("highway-sky-anchor");
+      const emitter = scene.getObjectByName("road-devourer-eye-emitter");
       const bp = b.getWorldPosition(new window.__THREE.Vector3());
-      let head = null;
-      model && model.traverse((o) => { if (o.isBone && o.name === "Head") head = o; });
-      const hp = head ? head.getWorldPosition(new window.__THREE.Vector3()) : null;
+      const ep = emitter ? emitter.getWorldPosition(new window.__THREE.Vector3()) : null;
+      /* Cylinder local -Y is the muzzle end because aimCylinder maps +Y onto
+       * the eye-to-road direction. Comparing that transformed endpoint against
+       * the emitter is stronger than an arbitrary world-height threshold and
+       * remains valid when the whole monster composition moves vertically. */
+      const bs = b.localToWorld(new window.__THREE.Vector3(0, -0.5, 0));
+      /* 参照必须是**模型自己的原点**，不是锚点。
+       * 模型往锚点下方沉了 60m（SINK_BELOW_ANCHOR，让地平线切在腰际），
+       * 所以头在世界里低于锚点是**正常的** —— 拿锚点当基准会把
+       * 一个正确的布局判成失败。要问的是"眼睛在不在脚之上"。 */
+      const mp = model ? model.getWorldPosition(new window.__THREE.Vector3()) : null;
+      const modelBox = model ? new window.__THREE.Box3().setFromObject(model) : null;
       return JSON.stringify({
         beamMidY: +bp.y.toFixed(2),
-        headY: hp ? +hp.y.toFixed(2) : null,
+        eyeY: ep ? +ep.y.toFixed(2) : null,
+        eyeX: ep ? +ep.x.toFixed(2) : null,
+        startToEye: ep ? +bs.distanceTo(ep).toFixed(4) : null,
+        modelOriginY: mp ? +mp.y.toFixed(2) : null,
         anchorY: +anchor.position.y.toFixed(2),
+        modelRoadMaxX: modelBox ? +modelBox.max.x.toFixed(2) : null,
+        roadCenterX: +Number(anchor.userData.lastMonsterRoadCenter).toFixed(2),
       });
     })()`);
     if (!beam) await sleep(500);
   }
   if (beam) {
-    /* 光束是个圆柱，getWorldPosition 拿到的是**中点**，所以它必然低于起点。
-     * 判据用"中点高于锚点原点"—— 从眼睛(高)射向路面(0)，中点会被抬起来；
-     * 从锚点原点射的话中点只有锚点的一半高。 */
+    /* 光束是个圆柱，getWorldPosition 拿到的是中点；真正需要验证的是
+     * 局部 -Y 端点是否与独眼发射器重合。 */
     ok(
-      beam.headY !== null && beam.headY > beam.anchorY,
-      "独眼位置高于模型原点（激光起点可用）",
-      `头 ${beam.headY}m / 锚点 ${beam.anchorY}m`
+      beam.eyeY !== null && beam.eyeY > beam.modelOriginY + 40,
+      "独眼高于模型原点（激光起点在头不在脚）",
+      `眼 ${beam.eyeY}m / 模型原点 ${beam.modelOriginY}m（锚点 ${beam.anchorY}m）`
     );
     ok(
-      beam.beamMidY > beam.anchorY * 0.5,
-      "激光从上方射下（起点在眼不在脚）",
-      `光束中点 ${beam.beamMidY}m`
+      beam.startToEye !== null && beam.startToEye < 0.08,
+      "激光圆柱端点与独眼发射器重合",
+      `端点误差 ${beam.startToEye}m（中点 ${beam.beamMidY}m）`
+    );
+    ok(
+      beam.eyeX < -8,
+      "怪物与独眼位于桥面右侧",
+      `独眼世界 X ${beam.eyeX}m`
+    );
+    ok(
+      beam.modelRoadMaxX !== null && beam.modelRoadMaxX < beam.roadCenterX - 6,
+      "怪物完整留在右侧桥沿之外（不穿入桥板）",
+      `最近点 X ${beam.modelRoadMaxX}m / 右桥沿 X ${(beam.roadCenterX - 6).toFixed(2)}m`
     );
   } else {
     /* **等不到激光算失败，不算跳过。**
@@ -274,6 +315,12 @@ async function main() {
      * 和一条通过的判据在输出里长得一样，那正是这个脚本要消灭的东西。 */
     ok(false, "激光从上方射下（起点在眼不在脚）", "20s 内没等到激光 —— 三招轮转没跑起来，判据没验到");
   }
+
+  /* ── 5.5 可读性单独验 ──
+   * 「在黑天空前读不读得出剪影」是**像素判据**，而像素判据要等揭幕
+   * （预热 43~75s），中途 Vite 一次热重载就会把预热重新开始 ——
+   * 那条判据放在这个脚本里会变成一场和文件监视器的赛跑。
+   * 拆出去了：node scripts/verify-monster-visible.mjs */
 
   /* ── 6. 负面控制：没有未捕获异常 ── */
   ok(errors.length === 0, "运行期零未捕获异常", errors.length ? errors[0].slice(0, 120) : "");

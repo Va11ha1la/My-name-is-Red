@@ -18,7 +18,7 @@
 import {
   InstancedBufferGeometry, InstancedBufferAttribute, BufferAttribute,
   Mesh, ShaderMaterial, AdditiveBlending, Color, Vector3, Sphere,
-  DynamicDrawUsage, DoubleSide, IcosahedronGeometry,
+  DynamicDrawUsage, DoubleSide, IcosahedronGeometry, NormalBlending,
 } from "three";
 import { noiseGLSL } from "../casting/linear/shaders/lib/noise.glsl.js";
 import { forgeLibGLSL } from "./shaders.js";
@@ -32,6 +32,9 @@ export const DecalKind = Object.freeze({
   CRACK: 1,      // 裂纹：从中心放射的裂缝网
   SHOCKWAVE: 2,  // 冲击环：一圈向外的细环
   GLYPH: 3,      // 阵纹：带同心圆和辐条的几何图形
+  FROST: 4,      // 霜膜：枝晶从落点向外爬，留下冷白薄壳
+  WET: 5,        // 湿痕：不规则的薄水膜，低亮度、正常混合
+  RIPPLE: 6,     // 水纹：多圈有破口的涟漪，不是规则魔法阵
 });
 
 const DECAL_FLOATS = {
@@ -134,7 +137,7 @@ const DECAL_FRAGMENT = /* glsl */ `
     mask = 1.0 - smoothstep(0.0, 0.09, abs(d - r + bite));
     mask *= 1.0 - smoothstep(0.55, 1.0, vT);
 
-  #else                /* GLYPH：阵纹 */
+  #elif KIND == 3      /* GLYPH：阵纹 */
     /* 同心圆 + 辐条。这是四种里唯一**几何规整**的 ——
        它代表"人为的东西"（法阵、召唤），和其它三种自然痕迹形成对比。 */
     float rings = 1.0 - smoothstep(0.0, 0.04, abs(fract(d * 3.0) - 0.5) - 0.42);
@@ -144,6 +147,44 @@ const DECAL_FRAGMENT = /* glsl */ `
     mask = max(outer, (rings * 0.55 + spokes * 0.7) * disc);
     // 转起来：阵纹是活的
     mask *= 0.65 + 0.35 * sin(vT * 9.0 + vSeed * 6.28);
+
+  #elif KIND == 4      /* FROST：枝晶霜膜 */
+    /* 霜纹要像枝晶，不像石头裂缝。主干沿六个方向生长，细枝用
+       高频噪声从主干岔出去；底膜很淡，只负责把地面“冻白”。 */
+    float crooked = snoise(vec3(ang * 3.6, d * 4.8, vSeed * 11.0)) * 0.055;
+    float sector = abs(fract((ang + crooked) / 1.0471975512 + 0.5) - 0.5) * 2.0;
+    float trunks = 1.0 - smoothstep(0.035, 0.115, sector + d * 0.075);
+    float branchNoise = snoise(vec3(ang * 11.0, d * 7.5, vSeed * 13.0)) * 0.5 + 0.5;
+    float branches = pow(branchNoise, 5.0)
+                   * smoothstep(0.08, 0.28, d)
+                   * (1.0 - smoothstep(0.48, 0.92, d));
+    float grownFrost = smoothstep(d - 0.20, d, vT * 1.35);
+    float frostDisc = 1.0 - smoothstep(0.58, 0.91,
+      d + forgeErode(ang * 2.0 + vSeed, 0.11, 2.0));
+    float broken = smoothstep(0.28, 0.72,
+      snoise(vec3(ang * 5.0, d * 3.2, vSeed * 17.0)) * 0.5 + 0.5);
+    mask = (trunks * (0.14 + broken * 0.20) + branches * 0.76 + frostDisc * 0.055)
+         * grownFrost;
+
+  #elif KIND == 5      /* WET：低亮、带薄边的水膜 */
+    float wetBite = forgeErode(ang * 2.4 + vSeed * 5.0, 0.18, 1.8);
+    float wetDisc = 1.0 - smoothstep(0.56, 0.96, d + wetBite);
+    float wetEdge = 1.0 - smoothstep(0.0, 0.075, abs(d + wetBite * 0.45 - 0.78));
+    float wetFlow = snoise(vec3(p * 3.2, vSeed * 2.0)) * 0.5 + 0.5;
+    mask = wetDisc * (0.12 + wetFlow * 0.16) + wetEdge * 0.42;
+
+  #else                /* RIPPLE：几圈有破口的水纹 */
+    float travel = pow(vT, 0.58);
+    float broken = smoothstep(0.15, 0.62,
+      snoise(vec3(ang * 3.4, vSeed * 7.0, vT * 0.4)) * 0.5 + 0.5);
+    float r0 = travel * 0.86;
+    float r1 = max(0.0, travel - 0.18) * 0.82;
+    float r2 = max(0.0, travel - 0.34) * 0.76;
+    float rings = max(
+      1.0 - smoothstep(0.02, 0.075, abs(d - r0)),
+      max(1.0 - smoothstep(0.02, 0.064, abs(d - r1)),
+          1.0 - smoothstep(0.02, 0.056, abs(d - r2))));
+    mask = rings * (0.42 + broken * 0.58) * (1.0 - smoothstep(0.62, 1.0, vT));
   #endif
 
     if (mask < 0.015) discard;
@@ -189,13 +230,16 @@ class DecalPool {
       fragmentShader: DECAL_FRAGMENT,
       transparent: true,
       depthWrite: false,
-      blending: AdditiveBlending,
+      blending: kind === DecalKind.FROST || kind === DecalKind.WET
+        ? NormalBlending : AdditiveBlending,
       side: DoubleSide,
     });
 
     this.mesh = new Mesh(geometry, this.material);
     this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
     this._dirty = false;
+    this._latestDeath = -Infinity;
   }
 
   spawn(position, o = {}) {
@@ -215,18 +259,29 @@ class DecalPool {
     d.size[s] = o.size ?? 1.4;
     d.seed[s] = Math.random() * 20;
     d.angle[s] = o.angle ?? Math.random() * Math.PI * 2;
+    this._latestDeath = Math.max(this._latestDeath, d.spawn[s] + d.life[s]);
+    this.mesh.visible = true;
     this._dirty = true;
   }
 
   flush() {
-    if (!this._dirty) return;
-    for (const key of Object.keys(DECAL_FLOATS)) {
-      this.attributes[`a${key[0].toUpperCase()}${key.slice(1)}`].needsUpdate = true;
+    if (this._dirty) {
+      for (const key of Object.keys(DECAL_FLOATS)) {
+        this.attributes[`a${key[0].toUpperCase()}${key.slice(1)}`].needsUpdate = true;
+      }
+      this._dirty = false;
     }
-    this._dirty = false;
+    if (this.mesh.visible && frame.uTime.value > this._latestDeath + 1e-4) {
+      this.mesh.visible = false;
+    }
   }
 
-  reset() { this.data.life.fill(0); this._dirty = true; }
+  reset() {
+    this.data.life.fill(0);
+    this._latestDeath = -Infinity;
+    this.mesh.visible = false;
+    this._dirty = true;
+  }
   dispose() { this.geometry.dispose(); this.material.dispose(); }
 }
 

@@ -58,6 +58,28 @@ export const SURFACE_PREAMBLE = /* glsl */ `
     vec3  emissive;
     float alpha;
   };
+
+  /**
+   * charge → 自发光强度。**不是线性的**。
+   *
+   * ── 为什么必须弯 ──
+   * 上一版八个面全是 emissive * s.charge * k，线性。石林传 0.45，
+   * 于是拿到接近一半的发光强度，整根石柱被红裂纹网住 ——
+   * 实拍出来就是"黑底 + 红裂痕贴图"，被点名要删的正是这个。
+   *
+   * 根因是我把 charge 当成了"这个技能有多红"，但它真正的语义是
+   * **"这东西有多热"**。石头、骨头、玉、木头都是**冷的**，
+   * 它们身上的缝是凹进去接不到光的暗线，不是发光的红线。
+   * 只有熔核那种真在烧的东西才该发光。
+   *
+   * 指数 2.2 让两端分开：
+   *   0.45（冷石）→ 0.17　几乎看不出
+   *   0.95（熔岩）→ 0.89　该亮的照亮
+   * 线性做不到 —— 线性下 0.45 就是 0.45，没有"冷"这个状态。
+   */
+  float forgeHeat(float charge) {
+    return pow(clamp(charge, 0.0, 1.0), 2.2);
+  }
 `;
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -103,6 +125,44 @@ ForgeShaded surfIce(ForgeSurface s, vec3 cDeep, vec3 cBody, vec3 cRim, vec3 cCor
 `;
 
 /* ══════════════════════════════════════════════════════════════════════
+ * 水 —— 流动的厚度色、交叉波纹、掠射白沫
+ *
+ * 水不能复用冰的“裂面 + 晶闪”。冰的纹理焊在实体上，水的纹理必须持续
+ * 沿表面迁移；冰靠棱面读体积，水靠厚度色和掠射反光读体积。
+ * ══════════════════════════════════════════════════════════════════════ */
+export const SURF_WATER = /* glsl */ `
+ForgeShaded surfWater(ForgeSurface s, vec3 cBody, vec3 cDeep, vec3 cFoam, vec3 cHot) {
+  vec3 p = s.local;
+
+  // 两组不同方向、不同速度的波互相切过，避免出现一张平移的条纹贴图。
+  float n0 = snoise(vec3(p.x * 2.2, p.z * 2.8, s.time * 0.55) + s.seed * 7.0);
+  float n1 = snoise(vec3(p.z * 3.6, p.y * 2.4, -s.time * 0.42) + s.seed * 13.0);
+  float waveA = sin(p.z * 8.0 - s.time * 3.1 + n0 * 1.8);
+  float waveB = sin((p.x * 6.2 + p.z * 2.1) + s.time * 2.0 + n1 * 1.4);
+  float wave = waveA * 0.58 + waveB * 0.42;
+
+  // 正对时看进水体更深，掠射时只看见一层亮薄膜。
+  float thickness = clamp(s.ndv * 1.18, 0.0, 1.0);
+  vec3 body = mix(cBody, cDeep, thickness * 0.72);
+  body *= 0.88 + wave * 0.10;
+
+  // 白沫只长在波峰和掠射边缘；整面发白会重新读成塑料壳。
+  float crest = smoothstep(0.56, 0.92, wave * 0.5 + 0.5);
+  float torn = ridged(vec3(p.x * 5.4, p.y * 4.0, p.z * 5.4)
+                       + vec3(0.0, s.time * 0.36, 0.0) + s.seed * 19.0, 3);
+  float foam = crest * smoothstep(0.36, 0.78, torn) * (0.34 + s.fres * 0.92);
+  body = mix(body, cFoam, clamp(foam * 0.82 + s.fres * 0.16, 0.0, 0.9));
+
+  ForgeShaded o;
+  o.color = body;
+  o.emissive = cHot * (foam * 0.72 + s.fres * 0.18 + s.birth * 0.34)
+             + cBody * 0.035;
+  o.alpha = clamp(mix(0.34, 0.76, thickness) + foam * 0.14, 0.28, 0.9);
+  return o;
+}
+`;
+
+/* ══════════════════════════════════════════════════════════════════════
  * 岩 —— 不透明、粗糙、熔缝
  *
  * 和冰正相反：没有厚度色（光透不过去），靠**面调**和**空腔**做体积。
@@ -138,8 +198,9 @@ ForgeShaded surfRock(ForgeSurface s, vec3 cBody, vec3 cDark, vec3 cSeam, vec3 cH
   float pulse = snoise(s.local * 4.0 + vec3(0.0, s.time * 1.1, 0.0) + s.seed * 7.0);
   ForgeShaded o;
   o.color = body;
+  // 石头是冷的：缝凹进去接不到光，本该暗。发光只给真在烧的石头（见 forgeHeat）
   o.emissive = mix(cSeam, cHot, core * core) * fissure * (0.45 + 0.75 * (pulse * 0.5 + 0.5))
-             * s.charge * 2.6 + cBody * 0.15;
+             * forgeHeat(s.charge) * 1.9 + cBody * 0.15;
   o.alpha = 1.0;
   return o;
 }
@@ -172,7 +233,8 @@ ForgeShaded surfBone(ForgeSurface s, vec3 cBody, vec3 cDark, vec3 cSeam, vec3 cH
 
   ForgeShaded o;
   o.color = body;
-  o.emissive = cSeam * crack * s.charge * 1.4 + cHot * thin * 0.35 + cBody * 0.22;
+  // 骨是冷的。它的亮来自**次表面透光**（thin 那一项），不是自己在发光
+  o.emissive = cSeam * crack * forgeHeat(s.charge) * 1.4 + cHot * thin * 0.35 + cBody * 0.22;
   // 边缘薄透：这是"骨"和"石"最直接的区别
   o.alpha = mix(0.72, 1.0, s.ndv);
   return o;
@@ -202,7 +264,9 @@ ForgeShaded surfMetal(ForgeSurface s, vec3 cBody, vec3 cDark, vec3 cSeam, vec3 c
   float edge = pow(1.0 - s.ndv, 2.2);
   ForgeShaded o;
   o.color = body * mix(0.5, 1.2, s.ndv);
-  o.emissive = mix(cSeam, cHot, edge) * s.charge * (edge * 2.2 + 0.35) + cBody * 0.12;
+  /* 金属的 charge 语义是"烧到什么程度"，所以它比别的材质更该保住高段。
+     但仍然要弯 —— 冷铁（铁衣那种）不该整片刃口在发红。 */
+  o.emissive = mix(cSeam, cHot, edge) * forgeHeat(s.charge) * (edge * 2.2 + 0.35) + cBody * 0.12;
   o.alpha = 1.0;
   return o;
 }
@@ -232,7 +296,8 @@ ForgeShaded surfWood(ForgeSurface s, vec3 cBody, vec3 cDark, vec3 cSeam, vec3 cH
   body *= mix(0.68, 1.1, s.ndv);
   ForgeShaded o;
   o.color = body;
-  o.emissive = cSeam * s.charge * rings * 0.9 + cBody * 0.18;
+  // 木头不发光。年轮是**颜色深浅**，不是发亮的环
+  o.emissive = cSeam * forgeHeat(s.charge) * rings * 0.9 + cBody * 0.18;
   // 边缘绒毛：藤的轮廓是毛的，不是光的
   o.alpha = 1.0 - pow(1.0 - s.ndv, 4.0) * 0.35;
   return o;
@@ -261,7 +326,11 @@ ForgeShaded surfPaper(ForgeSurface s, vec3 cBody, vec3 cDark, vec3 cSeam, vec3 c
 
   ForgeShaded o;
   o.color = body;
-  o.emissive = cSeam * glyph * (0.6 + s.charge) + cBody * 0.3;
+  /* 纸是例外：符咒上的字**本来就该亮**，那是它的全部内容。
+     但 glyph 是个很小的遮罩（只有笔画），所以亮的面积天然受限 ——
+     和石头"整片裂纹网"不是一回事。底噪从 0.6 降到 0.25：
+     没充能的符纸应该只是纸，不是一张自己在发光的纸。 */
+  o.emissive = cSeam * glyph * (0.25 + forgeHeat(s.charge) * 1.1) + cBody * 0.3;
   o.alpha = mix(0.78, 0.96, s.ndv);
   return o;
 }
@@ -291,7 +360,8 @@ ForgeShaded surfJade(ForgeSurface s, vec3 cBody, vec3 cDark, vec3 cSeam, vec3 cH
 
   ForgeShaded o;
   o.color = body;
-  o.emissive = cSeam * cloud * s.charge * 0.8 + cBody * 0.2;
+  // 玉是冷的，而且它的通透靠 alpha 和次表面，不靠发光
+  o.emissive = cSeam * cloud * forgeHeat(s.charge) * 0.8 + cBody * 0.2;
   o.alpha = mix(0.62, 0.9, thickness);
   return o;
 }
@@ -326,6 +396,7 @@ ForgeShaded surfChar(ForgeSurface s, vec3 cBody, vec3 cDark, vec3 cSeam, vec3 cH
 /** 全部表面函数。材质按需拼进去 —— 只拼要用的那个，省编译时间。 */
 export const SURFACES = {
   ice: SURF_ICE,
+  water: SURF_WATER,
   rock: SURF_ROCK,
   bone: SURF_BONE,
   metal: SURF_METAL,
@@ -337,6 +408,6 @@ export const SURFACES = {
 
 /** 表面函数名。注入时要用。 */
 export const SURFACE_FN = {
-  ice: "surfIce", rock: "surfRock", bone: "surfBone", metal: "surfMetal",
+  ice: "surfIce", water: "surfWater", rock: "surfRock", bone: "surfBone", metal: "surfMetal",
   wood: "surfWood", paper: "surfPaper", jade: "surfJade", char: "surfChar",
 };

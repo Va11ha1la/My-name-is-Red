@@ -27,7 +27,7 @@ const _v = new Vector3();
  * ══════════════════════════════════════════════════════════════════════ */
 export const blightSeed = {
   id: "blight", label: "疫种", duration: 3.6, palette: "ash",
-  aim: { shape: "line", range: 13 },
+  aim: { shape: "line", range: 20 },
   HOPS: 4,
 
   build(a) {
@@ -54,10 +54,12 @@ export const blightSeed = {
       a.rots.push(a.glow(createDiscGeometry(48, 8), a.rotMat));
     }
 
-    a.spores = createSpriteMaterial("ash", { mode: 1, count: 44, reach: 4.0, size: 0.13, rise: 2.2, shape: 0 });
+    // 孢子保留烟状轮廓，但不再用红色加法圆点；腐蚀色留给根须和地痕。
+    a.spores = createSpriteMaterial("mist", { mode: 1, count: 44, reach: 4.0, size: 0.13, rise: 2.2, shape: 0 });
     a.glow(createSpriteGeometry(44), a.spores);
-    a.burst = createShellMaterial("ash", { radius: 1.0, displace: 0.4, rim: 1.1 });
-    a.burstMesh = a.glow(new IcosahedronGeometry(1, 4), a.burst);
+    // 终点反馈改为贴地扩散环；球壳会在 NPR 下读成一颗突兀的红球。
+    a.burst = createRingMaterial("ash", { reach: 1.5, thickness: 0.34, grow: 1, lift: 0.08 });
+    a.burstMesh = a.glow(createRingGeometry(72), a.burst);
   },
 
   spawn(a) {
@@ -118,7 +120,7 @@ export const blightSeed = {
  * ══════════════════════════════════════════════════════════════════════ */
 export const gravityWell = {
   id: "well", label: "引力井", duration: 2.6, palette: "arc",
-  aim: { shape: "zone", range: 12, radius: 3.4 },
+  aim: { shape: "zone", range: 20, radius: 3.4 },
   REACH: 3.4,
   SUCK: 0.62,
 
@@ -189,7 +191,7 @@ export const gravityWell = {
  * ══════════════════════════════════════════════════════════════════════ */
 export const starFall = {
   id: "star", label: "星落", duration: 3.2, palette: "arc",
-  aim: { shape: "zone", range: 14, radius: 3.2 },
+  aim: { shape: "zone", range: 20, radius: 3.2 },
   CHARGE: 0.62,
 
   build(a) {

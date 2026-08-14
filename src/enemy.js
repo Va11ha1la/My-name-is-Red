@@ -2,6 +2,10 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { Poise, poiseDamageFor } from "./poise.js";
+import {
+  applyCombatStatus, combatAttackScale, combatAwarenessScale, combatDamageMultiplier,
+  combatLift, combatMoveScale, initCombatStatuses, statusGlow, updateCombatStatuses,
+} from "./combat-status.js";
 
 /**
  * 敌人。
@@ -49,11 +53,11 @@ import { Poise, poiseDamageFor } from "./poise.js";
  */
 export const KINDS = {
   // 甲士俑：轻、快、成群。破损陶甲 + 骨白面甲 + 朱红束带
-  terracotta: { file: "terracotta.glb", height: 1.85, hp: 0.85, spd: 1.15, reach: 0, poise: 0.75 },
+  terracotta: { file: "terracotta.glb", height: 1.85, hp: 0.85, spd: 1.15, reach: 0, poise: 0.65 },
   // 镇墓将：慢、硬、长射程。铆接白瓷甲 + 无五官铁面板 + 朱红长兵
-  guardian: { file: "guardian.glb", height: 2.1, hp: 1.5, spd: 0.8, reach: 0.7, poise: 1.6 },
+  guardian: { file: "guardian.glb", height: 2.1, hp: 1.5, spd: 0.8, reach: 0.7, poise: 1.15 },
   // 碑灵：中庸。开裂石碑躯干 + 粗布下摆 + 朱红填纹
-  stele: { file: "stele.glb", height: 1.95, hp: 1.15, spd: 0.95, reach: 0.25, poise: 1.1 },
+  stele: { file: "stele.glb", height: 1.95, hp: 1.15, spd: 0.95, reach: 0.25, poise: 0.9 },
 };
 
 const BODY_RADIUS = 0.5;
@@ -98,6 +102,7 @@ const T_WINDUP = 0.42;
 const T_STRIKE = 0.2;
 const T_RECOVER = 0.55;
 const T_STAGGER = 0.42;   // 打断是攒出来的，所以给得起比原来（0.2）更长的窗口
+const T_FLINCH = 0.16;    // 每次命中都读得到的短受击；破韧才给上面的完整硬直
 const T_DIE = 0.55;
 
 /**
@@ -107,7 +112,7 @@ const T_DIE = 0.55;
  * 要 4 下才打断，镇墓将（×1.6 = 54）要 7 下。重击一下扣 14，
  * 于是「重击起手」始终是比乱按快刀更划算的打断手段 —— 这正是想要的选择。
  */
-const POISE_BASE = 34;
+const POISE_BASE = 24;
 
 /* ------------------------------------------------------------- 资产模板 */
 
@@ -299,6 +304,9 @@ class Enemy {
        它扛得住几刀正是它和甲士俑的区别所在。
        kind 传进来的是 KINDS 里的**对象**（不是名字），直接读它的字段。 */
     this.poise = new Poise(POISE_BASE * (kind?.poise ?? 1));
+    this.bodyRadius = BODY_RADIUS;
+    this.bodyHeight = kind?.height ?? 1.8;
+    this.lastPoiseBreak = false;
 
     this.position = new THREE.Vector3();
     this.yaw = 0;
@@ -309,10 +317,42 @@ class Enemy {
     this.push = new THREE.Vector3();
     this.engaged = false;     // 是否拿到了攻击名额（见 MAX_ENGAGED）
     this.orbitDir = 1;        // 外圈绕行方向，出生时定
+    initCombatStatuses(this);
+
     /* 导入技能的命中去重：castId → 下一次允许结算的场内时刻。
        瞬发招式写 Infinity（整段只结算一次），持续区域写「现在 + tick」。
        key 用 castId 而不是技能名 —— 同一个技能连放两次是两次伤害。 */
     this.castHits = new Map();
+  }
+
+  applyStatus(status) {
+    return applyCombatStatus(this, status);
+  }
+
+  interruptByStatus(kind, duration) {
+    if (!this.alive || this.state === "dying" || this.state === "dead") return;
+    if (kind === "shock" || kind === "launch") {
+      this.state = "stagger";
+      this.timer = Math.max(this.timer, duration);
+      this.play("hurt", 0, 0, true);
+    }
+  }
+
+  applyForce(direction, strength) {
+    if (!this.alive || !direction || !(strength > 0)) return;
+    this.push.x += direction.x * strength;
+    this.push.z += direction.z * strength;
+  }
+
+  applyPoiseDamage(amount) {
+    if (!this.alive || !(amount > 0)) return false;
+    const broke = this.poise.hit(amount);
+    if (broke && this.state !== "strike") {
+      this.state = "stagger";
+      this.timer = T_STAGGER;
+      this.play("hurt", 0, 0, true);
+    }
+    return broke;
   }
 
   get alive() {
@@ -334,10 +374,12 @@ class Enemy {
        没破 = 只是被蹭了一下，推 0.6；破了 = 真被打退，推 1.6。
        原来无论如何都推 1.6，于是「打不断」看起来仍然像被打断了。 */
     const broke = this.poise.hit(poiseDamage ?? amount * 0.5);
+    this.lastPoiseBreak = broke;
     const dx = this.position.x - fromX;
     const dz = this.position.z - fromZ;
     const len = Math.hypot(dx, dz) || 1;
-    const knock = broke ? 1.6 : 0.6;
+    const weight = THREE.MathUtils.clamp((poiseDamage ?? amount * 0.5) / 10, 0.72, 2.1);
+    const knock = (broke ? 3.8 : 1.75) * weight;
     this.push.x += (dx / len) * knock;
     this.push.z += (dz / len) * knock;
 
@@ -345,7 +387,7 @@ class Enemy {
       this.state = "dying";
       this.timer = T_DIE;
       // 死亡借用 hurt 的姿势，再叠代码驱动的前扑（见 update 里的 dying 分支）
-      this.play("hurt", 0);
+      this.play("hurt", 0, 0, true);
       return true;
     }
 
@@ -357,7 +399,13 @@ class Enemy {
       this.state = "stagger";
       this.timer = T_STAGGER;
       // 硬切不淡入：受击反馈晚一帧就读不出来了
-      this.play("hurt", 0);
+      this.play("hurt", 0, 0, true);
+    } else if (this.state !== "strike" && this.state !== "spawn") {
+      /* 不破韧也必须有动作反馈。短 flinch 只占 0.16 秒，负责让这一刀“打进去了”；
+       * 真正能留出追击窗口的仍是上面的 stagger，所以不会把韧性系统变成摆设。 */
+      this.state = "flinch";
+      this.timer = T_FLINCH;
+      this.play("hurt", 0, 0, true);
     }
     return false;
   }
@@ -372,9 +420,16 @@ class Enemy {
    * 同一个动作重复调用直接返回 —— 每帧 reset() 会让动画永远停在第一帧，
    * 这是状态机驱动动画时最常见的一个坑。
    */
-  play(name, fade = 0.18, phase = 0) {
+  play(name, fade = 0.18, phase = 0, restart = false) {
     const action = this.actions[name];
-    if (!action || this.motion === name) return;
+    if (!action || (this.motion === name && !restart)) return;
+
+    if (this.motion === name) {
+      action.reset();
+      action.time = phase * action.getClip().duration;
+      action.setEffectiveWeight(1).play();
+      return;
+    }
 
     const previous = this.motion ? this.actions[this.motion] : null;
     action.reset();
@@ -413,6 +468,12 @@ export class EnemyField {
     this.group = new THREE.Group();
     this.group.name = "enemies";
     threeScene.add(this.group);
+    /** 最后一次命中的世界坐标（胸口高度）。冲击放射线从这里往外炸。
+        复用一个 Vector3，不在每次命中时 new —— strike 是高频路径。 */
+    this.lastHitPoint = new THREE.Vector3();
+    this.onHit = null;
+    this.hitSerial = 0;
+    this.lastHitState = "";
 
     this.list = [];
     /* 已经加载好的模板。和 templates（模块级、存 Promise）分开：
@@ -434,6 +495,34 @@ export class EnemyField {
   /** 挂/摘额外受击目标。传 null 摘掉。 */
   setExtraTarget(target) {
     this.extra = target;
+  }
+
+  /** 玩法层的命中反馈出口。EnemyField 只报告事实，不直接依赖 VFX/HUD。 */
+  setHitFeedback(callback) {
+    this.onHit = typeof callback === "function" ? callback : null;
+  }
+
+  #hurtTarget(target, amount, fromX, fromZ, poiseDamage, meta = {}) {
+    const scaledAmount = amount * combatDamageMultiplier(target, meta.damageKind);
+    this.lastHitPoint.set(
+      target.position.x,
+      target.position.y + (target.bodyHeight ?? target.kind?.height ?? target.spec?.height ?? 1.8) * 0.55,
+      target.position.z
+    );
+    const killed = target.hurt(scaledAmount, fromX, fromZ, poiseDamage);
+    this.hitSerial += 1;
+    this.lastHitState = target.state;
+    this.onHit?.({
+      target,
+      point: this.lastHitPoint,
+      fromX,
+      fromZ,
+      killed,
+      skillId: meta.skillId,
+      status: meta.status,
+      staggered: Boolean(target.lastPoiseBreak || target.state === "stagger"),
+    });
+    return killed;
   }
 
   get alive() {
@@ -631,7 +720,14 @@ export class EnemyField {
       // 贴身时方向没有意义（dist→0 时点积会抖），直接算命中
       if (dist > 0.35 && (dx * fx + dz * fz) / dist < cosHalf) continue;
       hits += 1;
-      if (e.hurt(spec.damage * powerScale, origin.x, origin.z, poiseDamage)) kills += 1;
+      /* 记下**最后一个被打中的目标在哪**（胸口高度，不是脚下）。
+         冲击放射线要从撞击点往外炸（见 impactlines.js）——
+         从画面中心炸的话谁挨打都长一样，指向不了"打在了那里"。
+         只存一个：多个目标时取最后一个，那通常是最靠后的，
+         而放射线是整屏效果，差几十厘米看不出来。 */
+      if (this.#hurtTarget(
+        e, spec.damage * powerScale, origin.x, origin.z, poiseDamage
+      )) kills += 1;
     }
     return { hits, kills };
   }
@@ -665,72 +761,126 @@ export class EnemyField {
     return true;
   }
 
+  /** 所有可被施法影响的目标；Boss 作为 extra 加入，但生命周期仍由 main.js 管。 */
+  combatTargets() {
+    const targets = this.list.filter((e) => e.alive);
+    if (this.extra?.alive) targets.push(this.extra);
+    return targets;
+  }
+
+  applyStatus(target, status) {
+    return target?.applyStatus?.(status) ?? false;
+  }
+
+  applyForce(target, direction, strength) {
+    target?.applyForce?.(direction, strength);
+  }
+
+  /** 连锁：由调用方传每一跳的衰减，返回实际跳中的目标。 */
+  chainFrom(source, {
+    damage, count = 3, radius = 6, falloff = [], skillId = "", damageKind = "shock", statuses = [], exclude = [],
+  } = {}) {
+    let current = source;
+    const visited = new Set([source, ...exclude]);
+    const targets = [];
+    for (let i = 0; i < count; i += 1) {
+      let nearest = null;
+      let nearestDist = radius;
+      for (const candidate of this.combatTargets()) {
+        if (visited.has(candidate)) continue;
+        const dist = candidate.position.distanceTo(current.position);
+        if (dist < nearestDist) {
+          nearest = candidate;
+          nearestDist = dist;
+        }
+      }
+      if (!nearest) break;
+      visited.add(nearest);
+      const scale = falloff[i] ?? Math.pow(0.7, i + 1);
+      const killed = this.#hurtTarget(
+        nearest, damage * scale, current.position.x, current.position.z,
+        damage * scale * 0.7, { skillId, damageKind, status: "chain" }
+      );
+      for (const status of statuses) nearest.applyStatus?.(status);
+      targets.push({ target: nearest, killed, from: current });
+      current = nearest;
+    }
+    return targets;
+  }
+
   /** 一次 cast 结束时清掉它的命中记录，免得 Map 无界增长 */
   releaseCast(castId) {
-    for (const e of this.list) e.castHits.delete(castId);
+    for (const e of this.combatTargets()) e.castHits?.delete(castId);
   }
 
   /**
    * 线段判定：从 from 到 to 的胶囊，半径 radius。
    * 冰枪、雷矛、陨石、光束用这个 —— 它们都是沿一条线推进的。
    */
-  strikeSegment(from, to, { radius = 1.2, damage = 10, castId, tick = 0, now = 0 } = {}) {
+  strikeSegment(from, to, {
+    radius = 1.2, damage = 10, poise, castId, tick = 0, now = 0,
+    skillId = "", damageKind = "", pass = "main", allowTarget = null,
+  } = {}) {
     const ax = from.x;
     const az = from.z;
     const bx = to.x - ax;
     const bz = to.z - az;
     const lenSq = bx * bx + bz * bz;
-    let hits = 0;
+    const targets = [];
     let kills = 0;
 
-    for (const e of this.list) {
-      if (!e.alive) continue;
-      // 敌人到线段的最近距离。lenSq→0 时退化成点，夹 t 到 [0,1] 就够
+    for (const e of this.combatTargets()) {
       const px = e.position.x - ax;
       const pz = e.position.z - az;
       const t = lenSq > 1e-8 ? THREE.MathUtils.clamp((px * bx + pz * bz) / lenSq, 0, 1) : 0;
+      const closest = this._tmp.set(ax + bx * t, e.position.y, az + bz * t).clone();
       const dx = px - bx * t;
       const dz = pz - bz * t;
-      if (Math.hypot(dx, dz) > radius + BODY_RADIUS) continue;
+      if (Math.hypot(dx, dz) > radius + (e.bodyRadius ?? BODY_RADIUS)) continue;
+      if (allowTarget && !allowTarget(e)) continue;
       if (castId && !this.#consumeCast(e, castId, now, tick)) continue;
-      hits += 1;
-      // 击退方向从线段上最近的那一点往外推，不是从起点 —— 从起点推会让
-      // 线尾的敌人被沿着线甩出去，读起来像被吸走
-      if (e.hurt(damage, ax + bx * t, az + bz * t)) kills += 1;
+      const killed = this.#hurtTarget(e, damage, closest.x, closest.z, poise, {
+        skillId, damageKind, status: pass,
+      });
+      if (killed) kills += 1;
+      targets.push({ target: e, killed, closest, pass });
     }
-    return { hits, kills };
+    return { hits: targets.length, kills, targets };
   }
 
-  /** 圆形区域判定。雷网、冰冠用这个。 */
-  strikeZone(center, { radius = 4, damage = 10, castId, tick = 0, now = 0 } = {}) {
-    let hits = 0;
+  /** 圆形区域判定。 */
+  strikeZone(center, {
+    radius = 4, damage = 10, poise, castId, tick = 0, now = 0,
+    skillId = "", damageKind = "", pass = "main", allowTarget = null,
+  } = {}) {
+    const targets = [];
     let kills = 0;
-    for (const e of this.list) {
-      if (!e.alive) continue;
+    for (const e of this.combatTargets()) {
       const dist = Math.hypot(e.position.x - center.x, e.position.z - center.z);
-      if (dist > radius + BODY_RADIUS) continue;
+      if (dist > radius + (e.bodyRadius ?? BODY_RADIUS)) continue;
+      if (allowTarget && !allowTarget(e)) continue;
       if (castId && !this.#consumeCast(e, castId, now, tick)) continue;
-      hits += 1;
-      if (e.hurt(damage, center.x, center.z)) kills += 1;
+      const killed = this.#hurtTarget(e, damage, center.x, center.z, poise, {
+        skillId, damageKind, status: pass,
+      });
+      if (killed) kills += 1;
+      targets.push({ target: e, killed, closest: center.clone(), distance: dist, pass });
     }
-    return { hits, kills };
+    return { hits: targets.length, kills, targets };
   }
 
   /**
-   * 曲线扫掠判定：沿 points 折线做一串线段判定。
-   * 四个轨迹技能和空气球骑乘用这个。
-   *
-   * points 是已经**重采样过**的折线（PathDrawer 给的就是），所以直接逐段
-   * 算就行，不需要在这里再采样一次曲线 —— 那会让视觉和判定用两套采样。
+   * 曲线扫掠判定。返回这一帧实际新命中的目标以及最近路径点，状态层据此施力。
    */
-  strikeCurve(points, count, { radius = 1.4, damage = 10, castId, tick = 0, now = 0 } = {}) {
+  strikeCurve(points, count, {
+    radius = 1.4, damage = 10, poise, castId, tick = 0, now = 0,
+    skillId = "", damageKind = "", pass = "main", allowTarget = null,
+  } = {}) {
     const n = Math.min(count ?? points.length, points.length);
-    if (n < 2) return { hits: 0, kills: 0 };
+    if (n < 2) return { hits: 0, kills: 0, targets: [] };
 
-    let hits = 0;
+    const targets = [];
     let kills = 0;
-    /* 同一帧内一个敌人只算一次：一条曲线有几十段，不这样做的话
-       站在曲线拐弯处的敌人会被相邻好几段各打一下。 */
     const touched = new Set();
 
     for (let i = 1; i < n; i += 1) {
@@ -740,21 +890,27 @@ export class EnemyField {
       const bz = b.z - a.z;
       const lenSq = bx * bx + bz * bz;
 
-      for (const e of this.list) {
-        if (!e.alive || touched.has(e)) continue;
+      for (const e of this.combatTargets()) {
+        if (touched.has(e)) continue;
         const px = e.position.x - a.x;
         const pz = e.position.z - a.z;
         const t = lenSq > 1e-8 ? THREE.MathUtils.clamp((px * bx + pz * bz) / lenSq, 0, 1) : 0;
         const dx = px - bx * t;
         const dz = pz - bz * t;
-        if (Math.hypot(dx, dz) > radius + BODY_RADIUS) continue;
+        if (Math.hypot(dx, dz) > radius + (e.bodyRadius ?? BODY_RADIUS)) continue;
+        if (allowTarget && !allowTarget(e)) continue;
         if (castId && !this.#consumeCast(e, castId, now, tick)) continue;
         touched.add(e);
-        hits += 1;
-        if (e.hurt(damage, a.x + bx * t, a.z + bz * t)) kills += 1;
+        const closest = new THREE.Vector3(a.x + bx * t, e.position.y, a.z + bz * t);
+        const direction = new THREE.Vector3(bx, 0, bz).normalize();
+        const killed = this.#hurtTarget(e, damage, closest.x, closest.z, poise, {
+          skillId, damageKind, status: pass,
+        });
+        if (killed) kills += 1;
+        targets.push({ target: e, killed, closest, direction, pass });
       }
     }
-    return { hits, kills };
+    return { hits: targets.length, kills, targets };
   }
 
   /**
@@ -772,7 +928,8 @@ export class EnemyField {
         if (this.spawnTimer <= 0) {
           // 模板没加载好时 #spawn 返回 false，不扣 pending，下一帧再试
           if (this.#spawn(this.plan.stats, playerPos)) this.pending -= 1;
-          this.spawnTimer = 0.22;   // 同一波内逐个出现，不是一帧齐刷
+          this.spawnTimer = this.plan.spawnInterval ?? 0.12;
+          // 同一波快速铺开，密度来自人数；攻击名额仍限制同时出手数。
         }
       } else if (this.wave < this.plan.waves) {
         this.spawnTimer -= dt;
@@ -787,6 +944,19 @@ export class EnemyField {
 
     this.#assignTokens(playerPos);
 
+    /* Boss 的持续状态也由 EnemyField 推进：这样燃烧击杀会走同一个 #hurtTarget，
+       正常触发死亡反馈、朱红掉落和 Boss 血条，而不是绕过玩法出口直接减血。 */
+    if (this.extra?.alive) {
+      updateCombatStatuses(this.extra, dt, (amount, status) => {
+        if (!this.extra?.alive) return;
+        this.#hurtTarget(this.extra, amount, this.extra.position.x, this.extra.position.z, 0, {
+          skillId: status.sourceSkill ?? "burn",
+          damageKind: "burn",
+          status: "dot",
+        });
+      });
+    }
+
     // ── 个体 ──
     for (const e of this.list) {
       e.timer -= dt;
@@ -796,10 +966,18 @@ export class EnemyField {
       e.mixer?.update(dt);
 
       e.poise.update(dt);
+      updateCombatStatuses(e, dt, (amount, status) => {
+        if (!e.alive) return;
+        this.#hurtTarget(e, amount, e.position.x, e.position.z, 0, {
+          skillId: status.sourceSkill ?? "burn",
+          damageKind: "burn",
+          status: "dot",
+        });
+      });
 
       if (e.flash > 0) {
         e.flash -= dt;
-        e.setGlow(e.flash > 0 ? FLASH : 0x000000);
+        e.setGlow(e.flash > 0 ? FLASH : statusGlow(e));
       }
 
       if (e.state === "dying") {
@@ -833,10 +1011,11 @@ export class EnemyField {
         e.yaw += delta * (1 - Math.exp(-7 * dt));
       }
 
+      const curSpeed = e.speed * combatMoveScale(e);
       let step = 0;
       if (e.state === "chase") {
         if (e.engaged) {
-          if (dist > ATTACK_RANGE) step = e.speed * dt;
+          if (dist > ATTACK_RANGE * combatAwarenessScale(e)) step = curSpeed * dt;
           else {
             e.state = "windup";
             e.timer = T_WINDUP;
@@ -855,16 +1034,22 @@ export class EnemyField {
           /* 没名额：在 RING 半径上绕圈等。
              ±0.5 的死区是必须的 —— 少了它，敌人会在「太近要退」和
              「太远要进」之间每帧翻转，读出来是原地高频抖动。 */
-          if (dist > RING + 0.5) step = e.speed * 0.85 * dt;
-          else if (dist < RING - 0.5) step = -e.speed * 0.7 * dt;   // 负值 = 后退
+          if (dist > RING + 0.5) step = curSpeed * 0.85 * dt;
+          else if (dist < RING - 0.5) step = -curSpeed * 0.7 * dt;   // 负值 = 后退
           // 切向漂移。外圈站桩会显得敌人「卡住了」，绕圈才有包围感
           if (dist > 1e-3) {
-            const drift = e.speed * 0.45 * dt * e.orbitDir;
+            const drift = curSpeed * 0.45 * dt * e.orbitDir;
             e.position.x += (-dz / dist) * drift;
             e.position.z += (dx / dist) * drift;
           }
         }
       } else if (e.state === "windup") {
+        if (combatAttackScale(e) <= 0) {
+          e.state = "stagger";
+          e.timer = Math.max(0.18, e.statuses.get("silence")?.time ?? e.statuses.get("shock")?.time ?? 0.18);
+          e.play("hurt", 0, 0, true);
+          continue;
+        }
         /* 预兆：整只烧红 + 略微后仰。
            手搓版的预兆是「胸口红核鼓大」，现在只有一个材质、没有可单独控制的
            红核了，所以改成脉冲整体 emissive。反而更好：红色是 npr.js 三色化里
@@ -892,12 +1077,18 @@ export class EnemyField {
           e.state = "recover";
           e.timer = T_RECOVER;
         }
-      } else if (e.state === "recover" || e.state === "stagger") {
+      } else if (e.state === "recover") {
         // 收势：姿态和红光都归零，回到 idle 的样子
         e.group.rotation.x *= Math.exp(-8 * dt);
-        if (e.flash <= 0) e.setGlow(0x000000);
-        // slash/hurt 播完停在末帧，收势期间淡回 idle，下一帧 chase 再决定走不走
-        if (e.motion === "slash" || e.motion === "hurt") e.play("idle", 0.2);
+        if (e.flash <= 0) e.setGlow(statusGlow(e));
+        if (e.motion === "slash") e.play("idle", 0.2);
+        if (e.timer <= 0) e.state = "chase";
+      } else if (e.state === "stagger" || e.state === "flinch") {
+        e.group.rotation.x *= Math.exp(-8 * dt);
+        if (e.flash <= 0) e.setGlow(statusGlow(e));
+        /* hurt 至少保持到受击窗口末尾，不能下一帧就开始淡回 idle。
+         * 最后 0.05 秒再收势，短 flinch 也能清楚读到一次后仰。 */
+        if (e.timer <= 0.05 && e.motion === "hurt") e.play("idle", 0.08);
         if (e.timer <= 0) e.state = "chase";
       }
 
@@ -916,10 +1107,11 @@ export class EnemyField {
        * chase 之外的状态（windup/strike/hurt）有自己的动作，不参与。
        */
       if (e.state === "chase") {
-        const drift = e.engaged ? 0 : Math.abs(e.speed * 0.45 * dt);
+        const currentSpeed = e.speed * combatMoveScale(e);
+        const drift = e.engaged ? 0 : Math.abs(currentSpeed * 0.45 * dt);
         const moved = Math.abs(step) + drift;
         // 阈值取「半帧的步长」：低于它说明基本站着，抖动不会来回切动作
-        e.play(moved > e.speed * dt * 0.35 ? "walk" : "idle");
+        e.play(moved > currentSpeed * dt * 0.35 ? "walk" : "idle");
       }
 
       /* walk 的播放速度跟着实际移速走。预设 walk 是按自己的节奏烘的，
@@ -928,20 +1120,20 @@ export class EnemyField {
          1.35 m/s 是这条 clip 的名义步速（实测 Hip 漂移 1.54 单位 / 时长）。 */
       if (e.motion === "walk" && e.actions.walk) {
         const nominal = 1.35;
-        e.actions.walk.timeScale = THREE.MathUtils.clamp(e.speed / nominal, 0.6, 2.2);
+        e.actions.walk.timeScale = THREE.MathUtils.clamp((e.speed * combatMoveScale(e)) / nominal, 0.05, 2.2);
       }
 
       // 击退衰减
       if (e.push.lengthSq() > 1e-5) {
         e.position.x += e.push.x * dt;
         e.position.z += e.push.z * dt;
-        e.push.multiplyScalar(Math.exp(-9 * dt));
+        e.push.multiplyScalar(Math.exp(-7 * dt));
       }
     }
 
     // ── 互相分离 ──
     // 少了这一步，所有敌人会精确重合成一个 —— 它们的目标完全相同。
-    // 12 个敌人 66 对，直接两两算，不值得上空间划分。
+    // 14 个敌人最多 91 对，直接两两算，不值得上空间划分。
     for (let i = 0; i < this.list.length; i += 1) {
       const a = this.list[i];
       if (!a.alive || a.state === "spawn") continue;
@@ -968,8 +1160,10 @@ export class EnemyField {
       if (e.state === "dying" || e.state === "dead") continue;
       this.stage.resolve(e.position, BODY_RADIUS);
       e.position.y = this.stage.groundHeightRaw(e.position.x, e.position.z);
-      if (e.state !== "spawn") e.group.position.copy(e.position);
-      else e.group.position.set(e.position.x, e.group.position.y, e.position.z);
+      if (e.state !== "spawn") {
+        e.group.position.copy(e.position);
+        e.group.position.y += combatLift(e);
+      } else e.group.position.set(e.position.x, e.group.position.y, e.position.z);
       e.group.rotation.y = e.yaw + e.yawOffset;
     }
 

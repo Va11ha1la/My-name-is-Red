@@ -4,6 +4,10 @@ import { Poise, poiseDamageFor } from "./poise.js";
 import { WINDOW_OPEN } from "./director.js";
 import { SpringHead, springCurve } from "./springhead.js";
 import { loadBossWeapon, BossWeapon } from "./bossweapon.js";
+import {
+  applyCombatStatus, combatAttackScale, combatMoveScale,
+  initCombatStatuses, statusGlow,
+} from "./combat-status.js";
 
 /**
  * 大型 Boss「祭主」。
@@ -112,6 +116,21 @@ const ASSUMED_HAMMER = 1.8;
 /* 节奏。每一个都比 enemy.js 的对应值慢一档 —— 这是「重」的来源。
    起手 1.05s 是刻意的：玩家必须**看得见**它要打了，才谈得上闪避的快感。
    看不见的快攻只是随机挨打。 */
+/**
+ * 游走时长（秒）。收完招之后绕多久再出下一招。
+ *
+ * ── 为什么必须有这一段 ──
+ * 没有它的话，Boss 一旦突进到攻击距离就会连续出手，一个攻击循环 2.74s 里
+ * 只有挥出的 0.34s 在位移（**12%**），会读成站桩连打。游走段负责在两次
+ * 跨场突进之间重开距离，也给玩家留下持续跑射的呼吸。
+ *
+ * 0.9~2.1 秒：短于 0.9 读不出"在找角度"（像抽了一下），
+ * 长于 2.1 玩家会等得不耐烦 —— 那时它就成了站桩的另一种形式。
+ * 随机是必要的：固定节奏几轮之后玩家会开始数拍子而不是读动作。
+ */
+const STALK_MIN = 0.9;
+const STALK_MAX = 2.1;
+
 const T_SPAWN = 1.6;          // 入场演出，比小怪的 0.55 长得多
 const T_WINDUP = 1.05;
 const T_STRIKE = 0.34;
@@ -187,8 +206,36 @@ export const MOVES = {
   slam: { clip: "b_slam", reach: 5.5, half: Math.PI / 3, damage: 28, windup: 1.05, shake: 1.0 },
   // 横扫：1.35 + 1.69 + 1.8 ≈ 4.8，扫幅 3.03m 所以半角给到 130°
   sweep: { clip: "b_sweep", reach: 6.2, half: Math.PI * 0.72, damage: 22, windup: 0.85, shake: 0.8 },
-  // 冲锋：靠 2.91m 根位移贴身，判定跟着推进后的位置走，所以 reach 不用大
-  charge: { clip: "b_charge", reach: 4.7, half: Math.PI / 2.6, damage: 24, windup: 0.7, shake: 0.9 },
+  /**
+   * ── 冲锋。**位移不走动捕曲线，走程序化冲刺** ──
+   *
+   * 原来这一招查的是 b_charge 的根位移曲线，实测把数字打出来之后
+   * 才发现它根本不是一次冲锋：
+   *
+   *   b_charge 曲线：2.83 秒里前进 0.562 模型单位 × 3.6 = **2.0 米**
+   *   峰值速度 0.29 模型单位/s × 3.6 = **1.04 m/s**
+   *
+   * 也就是说所谓的「冲锋」比它自己走路（speed 2.2 m/s）还慢一半，
+   * 而且是匀速蹭过去的 —— 那段动捕拍的是「演员往前走几步抡一下」，
+   * 从来就不是扑击。把它开放给所有 Boss（上一轮做的事）因此毫无效果：
+   * 用户说的「甚至不会突进」不是没触发，是**触发了也看不出来**。
+   *
+   * 动捕拿不到扑击（真人扑不出 4 米高怪物的加速度），所以这一招的位移
+   * 由 `dash` 程序化生成，动画照播 b_charge / 自己的普攻。
+   * 这和 springhead.js 是同一条思路：**动捕给不了的东西就别等它**。
+   *
+   *   gap      冲到距离玩家多远处停下。3.2m ≈ 攻击距离，收招后正好能接下一招
+   *   min/max  单次冲刺的位移区间。太短读不出冲刺，太长会飞出场地
+   *   speed    巡航速度 m/s。玩家跑速 2.65，这里给 5 倍多一点 ——
+   *            再快就读成瞬移（画面上少了「它正在逼近」的那一段）
+   *   sweep    true = 整段冲刺**每帧判定**，不是挥出那一刻判一次。
+   *            见 strike 分支：不这样的话远距离冲锋永远打不中
+   */
+  charge: {
+    clip: "b_charge", reach: 4.7, half: Math.PI / 2.6, damage: 24,
+    windup: 0.7, shake: 0.9,
+    dash: { gap: 3.2, min: 4.5, max: 17, speed: 14.5, sweep: true },
+  },
 
   /**
    * ── 弹簧咬击（齿轮佝专属）──
@@ -350,7 +397,10 @@ export function loadBoss(sceneId = "altar") {
          重生一次资产包围盒就变了，写死的常量会静默过期。 */
       return {
         spec, holder, clips, rawSize: size, modelScale: scale,
-        yawOffset: forwardYawOffset(root),
+        /* Foot/toe bones reveal the rig's travel axis, but two generated meshes
+           were skinned facing 180 degrees away from that axis. Keep the measured
+           rig correction and make the asset-level facing correction explicit. */
+        yawOffset: forwardYawOffset(root) + (spec.meshFacingOffset ?? 0),
         weaponTemplate,
       };
     })
@@ -503,21 +553,10 @@ export const BOSSES = {
     clips: "hunch", attack: "b_slam",
     reshape: RESHAPE_BONES,
   },
-  arena: {
-    /* 斨刑伶：上重下轻的执刑者。极宽肩 + 长臂 + 短腿，
-       是八个里最"壮"的一个，正面剪影像一堵墙。 */
-    name: "斨刑伶", file: "boss-arena.glb", height: 4.5,
-    clips: "hunch", attack: "b_slam",
-    gain: 1.41,
-    reshape: {
-      L_Clavicle: [1.75, 1.35, 1.35], R_Clavicle: [1.75, 1.35, 1.35],
-      L_Upperarm: [1.35, 1.2, 1.35], R_Upperarm: [1.35, 1.2, 1.35],
-      L_Forearm: [1.3, 1.25, 1.3], R_Forearm: [1.3, 1.25, 1.3],
-      Spine02: [1.3, 1.05, 1.35],
-      Head: 0.62,                       // 小头 + 巨肩 = 最强的巨物读法
-      L_Thigh: [1.2, 0.86, 1.2], R_Thigh: [1.2, 0.86, 1.2],  // 腿粗但短
-    },
-  },
+  /* ⚠️ arena（斨刑伶）和 garden（石胎）的 Boss 已删除 —— 2026-08-13 用户要求。
+     资产文件（boss-arena.glb / boss-garden.glb / hammer-arena.glb / hammer-garden.glb）
+     都保留着，随时可以加回来；删的只是图鉴条目，让这两个场景不出 Boss。
+     战役（campaign.js）的 Boss 关是 bones / belfry / altar，不受影响。 */
   belfry: {
     /* 齿轮佝：驼背匠人 + **弹簧头**。
      *
@@ -532,6 +571,7 @@ export const BOSSES = {
     name: "齿轮佝", file: "boss-belfry.glb", height: 4.4,
     clips: "hunch", attack: "b_sweep",
     gain: 3.20,
+    meshFacingOffset: Math.PI,
     spring: true,
     reshape: {
       Spine01: [1.25, 1.15, 1.3], Spine02: [1.3, 1.1, 1.35],
@@ -571,20 +611,6 @@ export const BOSSES = {
       L_Calf: [1.35, 0.8, 0.8], R_Calf: [1.35, 0.8, 0.8],
     },
   },
-  garden: {
-    /* 石胎：下重上轻，和 arena 正好相反 —— 粗腿窄肩，像一根会走的石柱。 */
-    name: "石胎", file: "boss-garden.glb", height: 4.6,
-    clips: "stiff", attack: "b_slam",
-    gain: 3.20,
-    reshape: {
-      L_Thigh: [1.5, 1.1, 1.5], R_Thigh: [1.5, 1.1, 1.5],
-      L_Calf: [1.45, 1.05, 1.45], R_Calf: [1.45, 1.05, 1.45],
-      Pelvis: [1.35, 1.1, 1.35],
-      Spine02: [0.95, 0.9, 0.95],      // 上身反而收窄
-      L_Clavicle: [1.05, 1.0, 1.0], R_Clavicle: [1.05, 1.0, 1.0],
-      Head: 0.8,
-    },
-  },
   snowfield: {
     /* 冻碑尸：僵直歪斜。左右极不对称，配僵直动作组读起来像关节冻住了。 */
     name: "冻碑尸", file: "boss-snowfield.glb", height: 4.8,
@@ -605,6 +631,7 @@ export const BOSSES = {
     name: "嗜骸兽", file: "boss-bones.glb", height: 4.6,
     clips: "hunch", attack: "b_charge",
     gain: 2.55,
+    meshFacingOffset: Math.PI,
     reshape: {
       L_Upperarm: [1.55, 1.15, 1.15], R_Upperarm: [1.55, 1.15, 1.15],
       L_Forearm: [1.6, 1.1, 1.1], R_Forearm: [1.6, 1.1, 1.1],
@@ -785,6 +812,15 @@ export class Boss {
     /** 这一次收招的总时长。收招长度是动态的（见 recover 分支），
         弹簧的回弹段要拿它当分母，用常量会让长招式的脖子僵在半路。 */
     this.recoverTotal = T_RECOVER;
+    /** 游走剩余时间。>0 时进了射程也不出手，先绕（见 chase 的 stalk 分支）。
+        入场后先给一段，免得一落地就贴脸开大。 */
+    this.stalk = STALK_MIN;
+    this.stalkDir = 1;
+
+    /* 世界空间攻击预兆：不是 UI 箭头，而是长在 Boss 脚下的攻击轴。
+       直线招是窄长走廊，横扫是扁宽扇面近似；起手越靠后越亮，挥出即灭。
+       玩家因此能在看动作的同时读到“往哪躲”，而不是只看到整个模型发红。 */
+    this.telegraph = this.#buildTelegraph();
 
     this.motion = null;
     this.play("idle", 0);
@@ -798,6 +834,22 @@ export class Boss {
     this.moveOrigin = new THREE.Vector3();
     this.moveYaw = 0;
     this.moveTime = 0;
+    /* 冲刺状态（见 MOVES.charge / #stepDash）。dashLen 为 0 表示
+       「这一招不是冲刺」，#stepDash 据此退回动捕曲线。 */
+    this.dashLen = 0;
+    this.dashDone = false;
+    this.dashHit = false;
+    /* 冲锋不是孤立的一招：靠近后会接一记近战，形成
+       「远距压缩 → 贴身追击 → 拉开」的完整攻击句子。 */
+    this.comboMove = null;
+    this.lastMeleeKey = null;
+    this.attackSerial = 0;
+    /* 战役 Boss 可以由 chart.js 接管出招。自由看模型仍走原来的距离 AI，
+       所以这是实例开关，不能写成模块常量。 */
+    this.chartControlled = false;
+    /* 当前这一招是否由谱面发起。它一直保留到收招结束，
+       用来关掉冲锋的随机追击：谱面已经写了下一个重音，不能再插一招。 */
+    this.scriptedMove = false;
 
     this.maxHp = stats.hp;
     this.hp = stats.hp;
@@ -817,12 +869,51 @@ export class Boss {
     this.struck = false;      // 本次挥击是否已经结算过伤害
     this.flash = 0;
     this.push = new THREE.Vector3();
+    this.bodyHeight = this.spec.height ?? 3.6;
+    this.lastPoiseBreak = false;
+    this.castHits = new Map();
+    initCombatStatuses(this);
     // plates 在上面 attachPlates 时就赋好了，这里**不能**再置空 ——
     // 置空等于把挂件从 dispose 名单里抹掉，换房时几何和材质全泄漏
   }
 
   get alive() {
     return this.state !== "dying" && this.state !== "dead";
+  }
+
+  applyStatus(status) {
+    return applyCombatStatus(this, status, { boss: true });
+  }
+
+  interruptByStatus(kind, duration) {
+    if (!this.alive || this.state === "dying" || this.state === "dead") return;
+    if (kind === "shock" && this.state !== "strike") {
+      this.state = "stagger";
+      this.scriptedMove = false;
+      this.comboMove = null;
+      this.timer = Math.max(this.timer, Math.min(0.4, duration));
+      this.play("hurt", 0);
+    }
+  }
+
+  applyForce(direction, strength) {
+    if (!this.alive || !direction || !(strength > 0)) return;
+    const resisted = strength * 0.12;
+    this.push.x += direction.x * resisted;
+    this.push.z += direction.z * resisted;
+  }
+
+  applyPoiseDamage(amount) {
+    if (!this.alive || !(amount > 0)) return false;
+    const broke = this.poise.hit(amount);
+    if (broke && this.state !== "strike" && this.state !== "windup") {
+      this.state = "stagger";
+      this.scriptedMove = false;
+      this.comboMove = null;
+      this.timer = T_STAGGER;
+      this.play("hurt", 0);
+    }
+    return broke;
   }
 
   /** 血量百分比，HUD 的 Boss 血条读它 */
@@ -843,6 +934,7 @@ export class Boss {
     this.flash = 0.1;
 
     const broke = this.poise.hit(poiseDamage ?? amount * 0.5);
+    this.lastPoiseBreak = broke;
     const dx = this.position.x - fromX;
     const dz = this.position.z - fromZ;
     const len = Math.hypot(dx, dz) || 1;
@@ -854,6 +946,8 @@ export class Boss {
 
     if (this.hp <= 0) {
       this.state = "dying";
+      this.scriptedMove = false;
+      this.comboMove = null;
       this.timer = T_DIE;
       this.play("hurt", 0);
       return true;
@@ -862,6 +956,8 @@ export class Boss {
     // 起手和挥出都收不回来 —— 见方法头
     if (broke && this.state !== "strike" && this.state !== "windup") {
       this.state = "stagger";
+      this.scriptedMove = false;
+      this.comboMove = null;
       this.timer = T_STAGGER;
       this.play("hurt", 0);
     }
@@ -986,12 +1082,27 @@ export class Boss {
 
   #resolveClip(name) {
     const group = this.spec.clips;
-    if (!group) return name;
-    if (name === "idle" || name === "walk") {
+    if (group && (name === "idle" || name === "walk")) {
       const styled = `${name}_${group}`;
       if (this.actions[styled]) return styled;
     }
+    /* ── 攻击 clip 缺失时退回**这个 Boss 自己的普攻**，不是退回 idle ──
+     *
+     * 现在所有 Boss 都能出冲锋（见 pickMove），但只有祭主烘了 b_charge。
+     * 不管这一条的话，其余七个冲锋时会退到 idle —— 表现是**站着的姿势
+     * 滑过来 2.5 米**，比不冲锋更糟。
+     *
+     * 退到 spec.attack 之后观感是「边挥自己那一招边扑过来」，
+     * 位移由 root-motion 曲线驱动、和播哪条 clip 无关，所以这样是成立的。 */
+    if (!this.actions[name] && name.startsWith("b_") && this.spec.attack) {
+      if (this.actions[this.spec.attack]) return this.spec.attack;
+    }
     return name;
+    /* ⚠️ 注意这里**只换动画，不换位移曲线**。
+       招式的根位移查的是 `move.clip`（原名 b_charge），不是这里返回的
+       替身 —— 所以七个没有冲锋动作的 Boss 仍然吃到完整的 2.5m 推进。
+       这是有意的：位移是玩法（够不够得到玩家），动画是观感。
+       两者同源反而会让「有没有那条 clip」决定 Boss 能冲多远。 */
   }
 
   /**
@@ -1045,6 +1156,30 @@ export class Boss {
    */
   get engageRange() {
     return this.#attackRange();
+  }
+
+  /** 谱面只在追逐/等待态能发起新招，不打断挥出或收招。 */
+  get readyForScript() {
+    return this.chartControlled && this.alive && this.state === "chase";
+  }
+
+  /**
+   * 让谱面发起一招。`windup` 是音频时钟算出的“离重音还有几秒”。
+   * `native` 表示使用这只 Boss 图鉴里的专属普攻，避免谱面复制图鉴清单。
+   */
+  startScriptedMove(moveKey, windup) {
+    if (!this.readyForScript) return false;
+    let move = moveKey === "native"
+      ? MOVES[MOVE_BY_CLIP[this.spec.attack]]
+      : MOVES[moveKey];
+    if (moveKey === "bite" && !this.spec.spring) {
+      move = MOVES[MOVE_BY_CLIP[this.spec.attack]];
+    }
+    if (!move) return false;
+    this.stalk = 0;
+    this.comboMove = null;
+    this.#beginMove(move, { windup, scripted: true });
+    return true;
   }
 
   play(name, fade = 0.22) {
@@ -1159,7 +1294,9 @@ export class Boss {
         m.emissive.copy(BODY_LIFT).lerp(WINDUP_DIM, Math.min(1, k * 1.35));
       }
     } else {
-      for (const m of this.mats) m.emissive.copy(BODY_LIFT);
+      const glow = statusGlow(this);
+      if (glow) this.setGlow(glow);
+      else for (const m of this.mats) m.emissive.copy(BODY_LIFT);
     }
   }
 
@@ -1186,6 +1323,21 @@ export class Boss {
      *
      * 近了咬（弹簧探不了那么近，压缩空间不够）—— 反过来：
      * 远了才咬，近了横扫。距离本身成了招式的预告。 */
+    /* ── 远了就冲，**所有 Boss 都能冲** ──
+     *
+     * 这一支原来只给祭主，别的 Boss 拿不到 —— 实测的后果是
+     * 「怪也就会在中间定住不动，甚至不会突进」（用户原话）。
+     * 量出来的数字更难看：
+     *   横扫/咬击的根位移 0.26m，冲锋 2.51m
+     *   一个攻击循环 2.74s 里只有挥出那 0.34s 在动 = **12%**
+     * 也就是说 88% 的时间两个人在互相看着。
+     *
+     * 冲锋能给所有 Boss 用的关键在于：**它不需要专属 clip**。
+     * 位移由 root-motion 曲线驱动，动作播哪一条无所谓 ——
+     * 没有 b_charge 就用自己那条普攻，观感是「边挥边扑过来」，
+     * 那正是要的东西。 */
+    if (distance > this.#attackRange() * 1.15) return MOVES.charge;
+
     if (this.spec.spring) {
       return distance > this.#attackRange() * 0.72 ? MOVES.bite : MOVES.sweep;
     }
@@ -1195,21 +1347,123 @@ export class Boss {
 
     // 祭主：按距离选，远了冲锋贴上来，近了在下劈和横扫之间挑
     if (distance > this.#attackRange()) return MOVES.charge;
-    const near = [MOVES.slam, MOVES.sweep];
-    return near[Math.floor(rand() * near.length)] ?? MOVES.slam;
+    /* 祭主的两记近战交替，不允许连续抽到同一招。纯随机经常连出三次
+       同一动作，玩家看到的是 AI 卡住，不是不可预测。 */
+    return this.lastMeleeKey === "slam" ? MOVES.sweep : MOVES.slam;
+  }
+
+  #buildTelegraph() {
+    const group = new THREE.Group();
+    group.name = "boss-attack-telegraph";
+    const material = new THREE.MeshBasicMaterial({
+      color: 0xe0301e,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const line = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+    line.rotation.x = -Math.PI / 2;
+    line.position.y = 0.035;
+    group.add(line);
+    group.visible = false;
+    this.group.add(group);
+    this._telegraphMesh = line;
+    this._telegraphMaterial = material;
+    return group;
+  }
+
+  #stepTelegraph() {
+    const group = this.telegraph;
+    const mesh = this._telegraphMesh;
+    const mat = this._telegraphMaterial;
+    if (!group || !mesh || !mat) return;
+    const active = this.alive && this.state === "windup" && this.move;
+    group.visible = Boolean(active);
+    this.group.userData.telegraphVisible = Boolean(active);
+    if (!active) {
+      mat.opacity = 0;
+      this.group.userData.telegraphOpacity = 0;
+      this.group.userData.telegraphWidth = 0;
+      this.group.userData.telegraphLength = 0;
+      return;
+    }
+    const p = this.windupTotal > 0
+      ? THREE.MathUtils.clamp(1 - this.timer / this.windupTotal, 0, 1)
+      : 1;
+    const dash = Boolean(this.move?.dash || this.move?.spring || this.move?.key === "slam");
+    const length = this.move?.dash
+      ? Math.max(8, Math.min(18, this.dashLen || this.move?.dash?.max || 17))
+      : Math.max(4.5, this.#reachOf(this.move));
+    const width = dash ? Math.max(0.65, this.bodyRadius * 0.72)
+      : Math.max(2.8, length * Math.sin(this.move?.half ?? 0.8) * 1.35);
+    /* telegraph 挂在 boss.group 下，因此这里必须是局部坐标；group 自己已经
+       带着 Boss 的世界位置和 yaw。重复写世界坐标会把它平移/旋转两遍。 */
+    group.position.set(0, 0, 0);
+    group.rotation.y = -this.yawOffset;
+    mesh.position.z = length * 0.5;
+    mesh.scale.set(width, length, 1);
+    mat.opacity = (0.07 + p * p * 0.34) * (0.84 + Math.sin(p * 18) * 0.16);
+    this.group.userData.telegraphOpacity = mat.opacity;
+    this.group.userData.telegraphWidth = width;
+    this.group.userData.telegraphLength = length;
+  }
+
+  /** 统一进入起手。远距冲锋和近距普攻必须走同一套初始化。 */
+  #beginMove(move, { windup = null, scripted = false } = {}) {
+    this.move = move;
+    this.state = "windup";
+    const baseWindup = this.move.windup ?? T_WINDUP;
+    this.timer = Number.isFinite(windup) ? Math.max(0.24, windup) : baseWindup;
+    this.windupTotal = this.timer;
+    this.scriptedMove = scripted;
+    this.windowOpened = false;
+    this.struck = false;
+    this.play(this.move.clip);
+    /* 谱面起手的动作进度会在 update() 里按音频时钟直接定位。
+       这里先把旧的步速恢复成 1，防止同一 action 继承 walk 或上一招的速度。 */
+    const action = this.actions[this.motion];
+    if (action) action.timeScale = 1;
+    this.moveOrigin.copy(this.position);
+    this.moveYaw = this.yaw;
+    this.moveTime = 0;
+    this.attackSerial += 1;
+    this.group.userData.scriptStrikeSerial = null;
+    this.group.userData.scriptStrikeErrorSeconds = null;
+    if (move?.key !== "charge") this.lastMeleeKey = move?.key ?? null;
   }
 
   /**
    * @param onWindow 起手推进到防御窗口时调一次：(move, secondsToImpact)。
    *                 演出层（director.js）拿它开窗口。可以不传。
    */
-  update(dt, target, stage, rand, onStrike, onWindow) {
+  update(dt, target, stage, rand, onStrike, onWindow, scriptTimeToHit = null) {
     if (!this.alive && this.state === "dead") return;
 
     this.mixer.update(dt);
     // 弹簧的阻尼要知道这一帧多长。dt 为 0（顿帧）时不推进，和动画一致
     this._springDt = dt;
-    this.timer -= dt;
+    const syncScriptedWindup = this.scriptedMove && this.state === "windup"
+      && Number.isFinite(scriptTimeToHit);
+    if (syncScriptedWindup) {
+      /* 起手直接读 Conductor 的剩余时间，不读慢镜头缩放过的 dt。
+         否则防御窗一开，director 把画面放慢到 0.82，Boss 也会跟着慢，
+         最终音乐已经到拍线、锤子还在半空。 */
+      this.timer = Math.max(0, scriptTimeToHit);
+      const baseWindup = this.move?.windup ?? T_WINDUP;
+      const progress = this.windupTotal > 0
+        ? THREE.MathUtils.clamp(1 - this.timer / this.windupTotal, 0, 1)
+        : 1;
+      const action = this.actions[this.motion];
+      if (action) {
+        action.time = Math.min(action.getClip().duration, baseWindup * progress);
+        /* 单写 action.time 不会立刻重算骨骼；0 步进只求值，不推进时间。 */
+        this.mixer.update(0);
+      }
+    } else {
+      this.timer -= dt;
+    }
     this.flash = Math.max(0, this.flash - dt);
     this.poise.update(dt);
 
@@ -1241,32 +1495,60 @@ export class Boss {
       case "chase": {
         // 转向有速度上限：3.6 米的东西瞬间转身会读成瞬移
         this.yaw = turnToward(this.yaw, toTarget, dt * 2.2);
-        if (distance > this.#attackRange()) {
-          const step = this.speed * dt;
+        const attackRange = this.#attackRange();
+        if (this.stalk > 0) {
+          /* ── 远距也要先游走，再突进 ──
+           * 旧顺序先判断 distance > attackRange，于是 stalk 在远处根本不减；
+           * 更致命的是 Boss 必须一路走进普通攻击圈后才会 pickMove，
+           * `distance > attackRange * 1.15 → charge` 成了永远到不了的死分支。
+           *
+           * 现在收招后先横移蓄势 0.9~2.1s：近处纯切向，远处带少量逼近。
+           * 这段是玩家持续跑射的窗口，也是镜头建立远景的时间。 */
+          this.stalk -= dt;
+          const step = this.speed * combatMoveScale(this) * 0.72 * dt;
+          const inward = distance > attackRange * 1.35 ? 0.24 : 0;
+          this.position.x += Math.cos(this.yaw) * step * this.stalkDir
+            + Math.sin(this.yaw) * step * inward;
+          this.position.z += -Math.sin(this.yaw) * step * this.stalkDir
+            + Math.cos(this.yaw) * step * inward;
+          this.play("walk");
+          this.#syncWalkRate();
+        } else if (this.chartControlled) {
+          /* 等谱面的空拍也保持交战姿态：太远就小幅逼近，进入射程后横移。
+             这一支只管走位，绝不自己 #beginMove，出招权只留给 chart.js。 */
+          const inward = distance > attackRange * 1.02 ? 0.62
+            : distance < attackRange * 0.68 ? -0.26 : 0;
+          const side = inward === 0 ? this.stalkDir * 0.34 : this.stalkDir * 0.16;
+          const step = this.speed * combatMoveScale(this) * 0.62 * dt;
+          this.position.x += (Math.sin(this.yaw) * inward + Math.cos(this.yaw) * side) * step;
+          this.position.z += (Math.cos(this.yaw) * inward - Math.sin(this.yaw) * side) * step;
+          this.play("walk");
+          this.#syncWalkRate();
+        } else if (distance > attackRange * 1.35) {
+          /* 真正从远处起冲。不能等走进 attackRange 再 pickMove —— 到那时
+             已经没有突进空间了，之前“有 charge 代码但实机从不突进”就在这里。 */
+          this.#beginMove(MOVES.charge);
+        } else if (distance > attackRange) {
+          const step = this.speed * combatMoveScale(this) * dt;
           this.position.x += Math.sin(this.yaw) * step;
           this.position.z += Math.cos(this.yaw) * step;
           this.play("walk");
           this.#syncWalkRate();
         } else {
-          this.move = this.pickMove(distance, rand);
-          this.state = "windup";
-          this.timer = this.move.windup ?? T_WINDUP;
-          /* 起手总长要单独存一份：this.timer 每帧在减，算进度需要分母。
-             （演出层的防御窗口按这个进度开，见 director.js） */
-          this.windupTotal = this.timer;
-          this.windowOpened = false;
-          this.struck = false;
-          this.play(this.move.clip);
-          /* 记下招式的起点和朝向。根位移从这里重算，所以这两个值
-             在整段招式期间**不能再改** —— 改了位移就会跳。 */
-          this.moveOrigin.copy(this.position);
-          this.moveYaw = this.yaw;
-          this.moveTime = 0;
+          this.#beginMove(this.pickMove(distance, rand));
         }
         break;
       }
 
       case "windup":
+        if (combatAttackScale(this) <= 0) {
+          this.state = "stagger";
+          this.scriptedMove = false;
+          this.comboMove = null;
+          this.timer = Math.max(0.18, this.statuses.get("silence")?.time ?? this.statuses.get("shock")?.time ?? 0.18);
+          this.play("hurt", 0);
+          break;
+        }
         // 起手期间仍然缓慢转向：玩家绕后不该完全免疫
         this.yaw = turnToward(this.yaw, toTarget, dt * 0.9);
         /* 起手段还没开始位移，所以基准朝向跟着转 ——
@@ -1288,17 +1570,60 @@ export class Boss {
           onWindow?.(this.move, this.timer + T_STRIKE * 0.5);
         }
         if (this.timer <= 0) {
+          /* 实机校验读这两个值：它们记录“真正从 windup 进 strike”那一帧
+             离谱面重音还差几秒。比外部每 16ms 轮询 state 更可靠，后者可能采到
+             strike 中段，把采样延迟误报成音乐偏移。 */
+          this.group.userData.scriptStrikeSerial = this.scriptedMove ? this.attackSerial : null;
+          this.group.userData.scriptStrikeErrorSeconds = this.scriptedMove
+            && Number.isFinite(scriptTimeToHit) ? scriptTimeToHit : null;
           this.state = "strike";
           this.timer = T_STRIKE;
           this.moveTime = 0;   // 位移从挥出这一刻开始计时
+          /* ── 冲刺距离在**这一刻**锁定 ──
+           * 必须是现在：起手段 Boss 还在转向对准玩家，而冲刺是一条直线，
+           * 早锁会冲向玩家一秒前站的地方。晚锁（每帧重算）则变成追踪导弹，
+           * 玩家横向绕怎么都甩不掉 —— 那既不公平也不好看。
+           * 锁在挥出这一帧：方向已经对准，之后玩家有整段冲刺的时间躲开，
+           * 而「看它冲过来、往侧面让」正是这一招要的玩法。 */
+          const dash = this.move?.dash;
+          if (dash) {
+            this.dashLen = THREE.MathUtils.clamp(
+              distance - dash.gap, dash.min, dash.max);
+            this.dashDone = false;
+            this.dashHit = false;
+          } else {
+            this.dashLen = 0;
+          }
         }
         break;
 
       case "strike":
-        // 挥出段开始吃根位移：冲锋的 2.9m 推进就发生在这里
+        // 挥出段开始吃根位移：冲锋的推进就发生在这里
         this.moveTime += dt;
         this.#stepRootMotion();
-        if (!this.struck) {
+        /* ── 冲刺是**扫掠判定**，不是那一帧判一次 ──
+         * 别的招式在挥出瞬间判一次是对的：锤子扫过去就那一下。
+         * 但冲刺要横跨十几米，命中发生在**途中撞上玩家的那一刻**。
+         * 沿用「struck 闩住只判一次」的话，起跳那一帧玩家还在 15 米外，
+         * 判定必然落空，然后它穿过玩家冲到终点 —— 一个撞不到人的冲撞。
+         * 所以整段每帧测一次，撞到就结算并**立刻收招**（撞上了就该停）。 */
+        if (this.move?.dash?.sweep && !this.dashHit) {
+          const hitR = this.bodyRadius + 0.9;   // 躯干半径 + 玩家半径余量
+          if (distance <= hitR) {
+            this.dashHit = true;
+            onStrike?.(Math.round((this.move.damage ?? 20) * this.damageScale), this.move);
+            /* 撞上了就停在这，别继续穿过去。
+               把 dashLen 改成**已经走过的距离** —— #stepDash 取
+               min(dashLen, travelled)，于是下一帧起位置就钉在撞击点。
+               只置 dashDone 是不够的：那只让状态机退出 strike，
+               位移仍然会在 recover 段继续走完剩下的路。 */
+            this.dashLen = Math.hypot(
+              this.position.x - this.moveOrigin.x,
+              this.position.z - this.moveOrigin.z);
+            this.dashDone = true;
+          }
+        }
+        if (!this.struck && !this.move?.dash) {
           this.struck = true;
           const half = this.move?.half ?? Math.PI / 3;
           /* ── 弹簧咬击的判定上限**不受 STRIKE_RANGE 约束** ──
@@ -1313,29 +1638,82 @@ export class Boss {
             onStrike?.(Math.round((this.move?.damage ?? 20) * this.damageScale), this.move);
           }
         }
-        if (this.timer <= 0) {
+        /* ── 冲刺**跑完才收招**，不看 timer ──
+         * T_STRIKE 是 0.34 秒，而一次 17 米的冲刺要 1.4 秒。
+         * 按 timer 退出的话，位移会被切到 recover 段继续走 ——
+         * 那一段是玩家的输出窗口，Boss 却还在全速飞行，读起来是
+         * 「它一边硬直一边撞过来」。冲刺跑完（或撞上人）才算挥完。 */
+        if (this.move?.dash ? this.dashDone : this.timer <= 0) {
           this.state = "recover";
-          /* 收招至少要够把根位移曲线走完，否则冲锋的 2.9m 推进会被截断
-             （曲线 2.8s，而 strike 只有 0.34s）。取「曲线剩余」和
-             T_RECOVER 的较大者：普通招式仍是 1.15s 的输出窗口，
-             冲锋则自然拉长到它该有的长度。 */
-          const curve = rootMotion[this.move?.clip];
-          const total = curve?.samples?.length ? curve.samples.length / (curve.fps ?? 30) : 0;
-          this.timer = Math.max(T_RECOVER, total - this.moveTime);
+          /* 收招至少要够把根位移曲线走完，否则位移会被截断
+             （比如 b_charge 曲线 2.8s，而 strike 只有 0.34s）。取「曲线剩余」
+             和 T_RECOVER 的较大者。
+             **冲刺不吃这一条** —— 它的位移已经在 strike 段跑完了，
+             再按曲线延长收招只会让它多僵住两秒。 */
+          if (this.move?.dash) {
+            this.timer = T_RECOVER;
+          } else {
+            const curve = rootMotion[this.move?.clip];
+            const total = curve?.samples?.length ? curve.samples.length / (curve.fps ?? 30) : 0;
+            this.timer = Math.max(T_RECOVER, total - this.moveTime);
+          }
           // 弹簧的回弹段拿它当分母（收招长度是动态的，见 #stepSpring）
           this.recoverTotal = this.timer;
+          /* 跨场冲锋负责把距离压缩，近战负责兑现压缩后的威胁。
+             齿轮佝命中后接横扫、被横向躲开后接直线弹簧咬，玩家能从
+             冲锋结果预读下一招；祭主则让下劈/横扫交替。 */
+          if (this.move?.key === "charge" && !this.scriptedMove) {
+            const after = Math.hypot(target.x - this.position.x, target.z - this.position.z);
+            if (after <= this.#attackRange() * 1.5) {
+              if (this.spec.spring) {
+                /* 齿轮佝不能永远循环“冲锋→同一条直线咬击”。横切躲掉一次
+                   冲锋后，下一轮分别用直线 bite 与宽 sweep 交替兑现压力：
+                   前者逼横移，后者惩罚一直往同一侧跑，玩家才需要读招。 */
+                this.comboMove = this.lastMeleeKey === "bite" ? MOVES.sweep : MOVES.bite;
+              } else if (this.spec === BOSSES.altar) {
+                this.comboMove = this.lastMeleeKey === "slam" ? MOVES.sweep : MOVES.slam;
+              } else {
+                this.comboMove = MOVES[MOVE_BY_CLIP[this.spec.attack]] ?? MOVES.slam;
+              }
+            } else {
+              this.comboMove = null;
+            }
+            /* 冲锋自己的动作在 strike 段已经完整跑完，接招时不需要再僵
+               1.15 秒。原值会让疾跑玩家在收势期间横移六米，把已选好的
+               追击招在 recover 末尾又取消。短顿一下读出惯性，然后立刻起手。 */
+            if (this.comboMove) {
+              this.timer = Math.min(this.timer, 0.32);
+              this.recoverTotal = this.timer;
+            }
+          }
         }
         break;
 
       case "recover":
-        /* 收招段**必须继续推进**。曲线在挥出段还没走完（冲锋 85 帧 ≈ 2.8s，
+        /* 收招段**必须继续推进**。曲线在挥出段还没走完（b_charge 85 帧 ≈ 2.8s，
            而 strike 只有 0.34s），停在这里位移会卡在半路；
-           更糟的是下一帧 chase 分支接管位置，Boss 会瞬移回起点。 */
+           更糟的是下一帧 chase 分支接管位置，Boss 会瞬移回起点。
+           冲刺在 strike 段就跑完了（dashDone），#stepDash 会把它钉在终点，
+           所以这里照调无妨。 */
         this.moveTime += dt;
         this.#stepRootMotion();
         if (this.timer <= 0) {
+          const followup = this.scriptedMove ? null : this.comboMove;
+          this.comboMove = null;
+          this.scriptedMove = false;
+          if (followup && distance <= this.#attackRange() * 2.2) {
+            /* 不插 idle、不插随机游走：冲锋收势直接接近战起手。
+               仍然完整经过 windup，所以招式有预警，也保留闪避窗口。 */
+            this.#beginMove(followup);
+            break;
+          }
           this.state = "chase";
           this.play("idle");
+          /* 收招结束 → 游走一段再出下一招。**每次换边** ——
+             总往一个方向绕会读成"它在跑圈"，换边才像在找角度。
+             时长带随机：固定节奏几轮之后玩家会开始数拍子。 */
+          this.stalk = STALK_MIN + rand() * (STALK_MAX - STALK_MIN);
+          this.stalkDir = rand() < 0.5 ? -1 : 1;
         }
         break;
 
@@ -1376,6 +1754,7 @@ export class Boss {
 
     this.group.position.copy(this.position);
     this.group.rotation.y = this.yaw + this.yawOffset;
+    this.#stepTelegraph();
 
     /* 巨锤跟手。**必须在这里，不能更早** —— 它读的是两只手的世界坐标，
        而世界坐标要等 mixer 摆完骨骼、且 group 的位移和旋转都写完之后
@@ -1440,7 +1819,48 @@ export class Boss {
     action.timeScale = THREE.MathUtils.clamp(this.speed / animSpeed, 0.6, 2.6);
   }
 
+  /**
+   * 冲刺位移。**程序化，不查动捕曲线** —— 理由见 MOVES.charge。
+   *
+   * ── 为什么是「距离 → 时间」而不是「时间 → 距离」──
+   * 动捕曲线是一条固定长度的轨迹：不管玩家在 5 米还是 18 米外，
+   * 它都只走那 2 米。而冲锋的语义是「**冲到玩家跟��**」，位移量
+   * 必须由开打那一刻的距离决定。
+   * 所以 windup 结束时锁定一个 dashLen，然后按恒定速度走完它。
+   *
+   * ── 速度曲线：先加速，后段吃满 ──
+   * 匀速冲刺读起来像被拖着走（那正是原来那条曲线的毛病）。
+   * 前 22% 用二次加速，之后满速 —— 起步那一下的加速度才是「扑」的观感。
+   */
+  #stepDash() {
+    const d = this.move?.dash;
+    if (!d || !this.dashLen) return false;
+    /* 加速段占的距离比例。整段用 ease-in 的话末端会拖，
+       而末端正是要命中的那一下，必须干脆。 */
+    const RAMP = 0.22;
+    const total = this.dashLen;
+    const cruise = d.speed;
+    /* 加速段：平均速度是巡航的一半，所以走完 RAMP 段耗时加倍。 */
+    const rampLen = total * RAMP;
+    const rampTime = (rampLen * 2) / cruise;
+    let travelled;
+    if (this.moveTime <= rampTime) {
+      const k = rampTime > 0 ? this.moveTime / rampTime : 1;
+      travelled = rampLen * k * k;
+    } else {
+      travelled = rampLen + (this.moveTime - rampTime) * cruise;
+    }
+    this.dashDone = travelled >= total;
+    const f = Math.min(total, travelled);
+    this.position.x = this.moveOrigin.x + Math.sin(this.moveYaw) * f;
+    this.position.z = this.moveOrigin.z + Math.cos(this.moveYaw) * f;
+    return true;
+  }
+
   #stepRootMotion() {
+    // 冲刺自己算位移，不查曲线
+    if (this.#stepDash()) return;
+
     const curve = rootMotion[this.move?.clip];
     if (!curve?.samples?.length) return;
 
@@ -1469,6 +1889,12 @@ export class Boss {
        不单独 dispose 的话，换关时几何和材质会漏。 */
     this.spring?.dispose();
     this.spring = null;
+    if (this.telegraph) {
+      this.telegraph.parent?.remove(this.telegraph);
+      this._telegraphMesh?.geometry?.dispose();
+      this._telegraphMaterial?.dispose();
+      this.telegraph = null;
+    }
     for (const m of this.mats) m.dispose();
     for (const p of this.plates) {
       p.parent?.remove(p);

@@ -162,6 +162,34 @@ export class Conductor {
   }
 
   /**
+   * 外部时钟同步：BGM 不是由 Conductor 播的（beatloop.js 用调度器直接
+   * 放采样），但节拍查询要落在**同一把尺子**上。把 BGM 的起播时刻交给
+   * Conductor，它就从这一刻起数拍 —— 不再自己建 source、不碰音频，
+   * 只做节拍查询（beat / beatError / consumeBeats 全部照常可用）。
+   *
+   * @param startedAtCtxTime  BGM 起播的 ctx.currentTime 值；
+   *                          传 null = 静默时钟（performance.now 原点），
+   *                          和 start() 的静默降级是同一条路。
+   */
+  syncExternal(startedAtCtxTime = null) {
+    this.stop();
+    this.buffer = null;
+    this.duration = 0;
+    if (startedAtCtxTime == null || !this.ctx || this.ctx.state === "closed") {
+      this.silent = true;
+      this.playing = true;
+      this._silentStartedMs = performance.now() + 0.12 * 1000;
+      this._lastBeat = -1;
+      return this;
+    }
+    this.silent = false;
+    this._startedAt = startedAtCtxTime;
+    this.playing = true;
+    this._lastBeat = -1;
+    return this;
+  }
+
+  /**
    * 输出延迟：从 `ctx.currentTime` 到**玩家真的听见**之间隔了多久。
    *
    * `outputLatency` 是设备真实延迟，但不是所有浏览器都实现（Firefox 有，

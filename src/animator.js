@@ -36,7 +36,11 @@ export class Animator {
 
     this.oneShot = null;
     this.oneShotName = "";
+    this.oneShotLoop = false;
+    this._fade = 0.12;
+    this._endFade = 0.12;
     this.locomotionScale = 0;
+    this.locomotionRate = 1;
     this.forced = "";
   }
 
@@ -54,6 +58,7 @@ export class Animator {
     if (this.oneShot && this.oneShot !== action) this.oneShot.fadeOut(0.08);
     this.oneShot = null;
     this.oneShotName = "";
+    this.oneShotLoop = false;
 
     if (this.forced && this.forced !== name) {
       const previous = this.actions.get(this.forced);
@@ -118,27 +123,73 @@ export class Animator {
     }
   }
 
+  /**
+   * 只改走/跑 clip 的采样速度，不改角色位移。
+   * 跑酷关的自动前进是 14m/s，若动画仍按战斗场景 5.4m/s 的 1× 节拍播放，
+   * 脚步会像在冰上慢慢划；调用方按场景速度单独标定这一层。
+   */
+  setLocomotionRate(rate = 1) {
+    this.locomotionRate = Math.max(0.1, rate);
+    for (const [name, action] of this.locomotion) {
+      action.setEffectiveTimeScale(name === "idle" ? 1 : this.locomotionRate);
+    }
+  }
+
+  /** Replace one locomotion slot with a scene-specific authored clip.
+   * The slot name remains idle/walk/run, so blending and gameplay code stay
+   * unchanged while the combat scene can keep its original source clip. */
+  setLocomotionSource(slot, sourceName) {
+    if (!LOCOMOTION.includes(slot)) return false;
+    const next = this.actions.get(sourceName);
+    if (!next) return false;
+    const previous = this.locomotion.get(slot);
+    if (previous === next) return true;
+    previous?.setEffectiveWeight(0);
+    next.reset();
+    next.setLoop(THREE.LoopRepeat, Infinity);
+    next.clampWhenFinished = false;
+    next.enabled = true;
+    next.setEffectiveWeight(0);
+    next.setEffectiveTimeScale(slot === "idle" ? 1 : this.locomotionRate);
+    next.play();
+    this.locomotion.set(slot, next);
+    return true;
+  }
+
   get oneShotWeight() {
     return this.oneShot ? this.oneShot.getEffectiveWeight() : 0;
   }
 
   /** 播一次性动作。已在播同一条时不打断（连点不会卡在第一帧）。 */
-  play(name, { fade = 0.12, timeScale = 1 } = {}) {
+  play(name, { fade = 0.12, endFade = fade, timeScale = 1, loop = false } = {}) {
     const action = this.actions.get(name);
     if (!action || this.locomotion.has(name)) return false;
     if (this.oneShotName === name && this.oneShot && this.oneShot.isRunning()) return false;
 
     if (this.oneShot) this.oneShot.fadeOut(fade);
     action.reset();
-    action.setLoop(THREE.LoopOnce, 1);
-    action.clampWhenFinished = true;
+    action.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+    action.clampWhenFinished = !loop;
     action.timeScale = timeScale;
     action.setEffectiveWeight(1);
     action.fadeIn(fade).play();
 
     this.oneShot = action;
     this.oneShotName = name;
+    this.oneShotLoop = loop;
     this._fade = fade;
+    this._endFade = Math.max(0, endFade ?? fade);
+    return true;
+  }
+
+  /** 主动结束持续动作。墙跑是循环 clip，离墙时必须显式交还 locomotion。 */
+  stopOneShot(fade = 0.08) {
+    if (!this.oneShot) return false;
+    if (fade > 0) this.oneShot.fadeOut(fade);
+    else this.oneShot.stop();
+    this.oneShot = null;
+    this.oneShotName = "";
+    this.oneShotLoop = false;
     return true;
   }
 
@@ -153,13 +204,16 @@ export class Animator {
     }
 
     // 一次性动作播完后交还 locomotion
-    if (this.oneShot) {
+    if (this.oneShot && !this.oneShotLoop) {
       const clip = this.oneShot.getClip();
       const remaining = clip.duration - this.oneShot.time;
-      if (!this.oneShot.isRunning() || remaining <= this._fade) {
+      const rate = Math.max(1e-4, Math.abs(this.oneShot.getEffectiveTimeScale()));
+      const remainingReal = remaining / rate;
+      if (!this.oneShot.isRunning() || remainingReal <= this._endFade) {
         this.oneShot.fadeOut(this._fade);
         this.oneShot = null;
         this.oneShotName = "";
+        this.oneShotLoop = false;
       }
     }
     this.setLocomotion(this.locomotionScale);

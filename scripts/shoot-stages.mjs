@@ -14,6 +14,7 @@
  * 用法:
  *   node scripts/shoot-stages.mjs                # 全部技能
  *   node scripts/shoot-stages.mjs --skill bloom  # 单个
+ *   node scripts/shoot-stages.mjs --skill coat,shout,slab,surge # 一组
  */
 
 import { chromium } from "playwright";
@@ -53,7 +54,10 @@ await page.goto(URL, { waitUntil: "networkidle", timeout: 90000 });
 await page.waitForFunction(() => window.__lab?.forge, null, { timeout: 180000 });
 
 let catalog = await page.evaluate(() => window.__lab.forge.catalog);
-if (ONLY) catalog = catalog.filter((c) => c.id === ONLY);
+if (ONLY) {
+  const ids = new Set(ONLY.split(",").map((id) => id.trim()).filter(Boolean));
+  catalog = catalog.filter((c) => ids.has(c.id));
+}
 if (!catalog.length) { console.log(`没有技能匹配 --skill ${ONLY}`); await browser.close(); process.exit(1); }
 
 const CLIP = { x: 0, y: 0, width: 1140, height: 810 };
@@ -64,6 +68,10 @@ for (const s of catalog) {
   for (const st of STAGES) {
     await page.evaluate(([id, at]) => {
       window.__lab.state.skill = id;
+      window.__lab.polish.select(id);
+      // 实拍必须停表。短技能在截图前等待 200ms 时可能已经播完并被 loop
+      // 重新施放，85% 截图实际会变成下一轮的 2%（断喝/碑压都踩中过）。
+      window.__lab.state.playing = false;
       window.__lab.seekTo(window.__lab.forge.abilities.get(id).duration * at);
     }, [s.id, st.at]);
     await page.waitForTimeout(200);

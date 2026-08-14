@@ -41,14 +41,22 @@ window.addEventListener("unhandledrejection", (e) => fail(e.reason));
    （血量、韧性、招式表、场景绑定），预览只需要"名字 + 文件"。
    import 会把整条玩法链路拖进这个页面，编译一慢就失去了独立的意义。 */
 const ACTORS = [
-  { group: "玩家", id: "mecha", label: "机甲", url: "/models/mecha.glb" },
+  { group: "玩家", id: "mecha-old", label: "机甲 · 旧版", url: "/models/review/player-old/mecha-old.glb" },
+  { group: "玩家", id: "mecha-new", label: "机甲 · 新版待审", url: "/models/review/player-new/mecha-new.glb?v=wallrun-redo-20260814-1634" },
 
-  { group: "Boss", id: "boss", label: "祭主", url: "/models/boss.glb" },
-  { group: "Boss", id: "belfry", label: "齿轮佝", url: "/models/boss-belfry.glb" },
-  { group: "Boss", id: "torii", label: "枝骸神主", url: "/models/boss-torii.glb" },
-  { group: "Boss", id: "bridge", label: "悬链行者", url: "/models/boss-bridge.glb" },
-  { group: "Boss", id: "snowfield", label: "冻碑尸", url: "/models/boss-snowfield.glb" },
-  { group: "Boss", id: "bones", label: "嗜骸兽", url: "/models/boss-bones.glb" },
+  { group: "Boss · 旧版", id: "boss", label: "祭主 · 旧版", url: "/models/boss.glb" },
+  { group: "Boss · 旧版", id: "belfry", label: "齿轮佝 · 旧版", url: "/models/boss-belfry.glb" },
+  { group: "Boss · 旧版", id: "torii", label: "枝骸神主 · 旧版", url: "/models/boss-torii.glb" },
+  { group: "Boss · 旧版", id: "bridge", label: "悬链行者 · 旧版", url: "/models/boss-bridge.glb" },
+  { group: "Boss · 旧版", id: "snowfield", label: "冻碑尸 · 旧版", url: "/models/boss-snowfield.glb" },
+  { group: "Boss · 旧版", id: "bones", label: "嗜骸兽 · 旧版", url: "/models/boss-bones.glb" },
+
+  { group: "Boss · 新版待审", id: "boss-new", label: "祭主 · 新版待审", url: "/models/review/boss-altar/boss-altar-new.glb" },
+  { group: "Boss · 新版待审", id: "belfry-new", label: "齿轮佝 · 新版待审", url: "/models/review/boss-belfry/boss-belfry-new.glb" },
+  { group: "Boss · 新版待审", id: "torii-new", label: "枝骸神主 · 新版待审", url: "/models/review/boss-torii/boss-torii-new.glb" },
+  { group: "Boss · 新版待审", id: "bridge-new", label: "悬链行者 · 新版待审", url: "/models/review/boss-bridge/boss-bridge-new.glb" },
+  { group: "Boss · 新版待审", id: "snowfield-new", label: "冻碑尸 · 新版待审", url: "/models/review/boss-snowfield/boss-snowfield-new.glb" },
+  { group: "Boss · 新版待审", id: "bones-new", label: "嗜骸兽 · 新版待审", url: "/models/review/boss-bones/boss-bones-new.glb" },
 
   { group: "小怪", id: "terracotta", label: "甲士俑", url: "/models/enemies/terracotta.glb" },
   { group: "小怪", id: "guardian", label: "镇墓将", url: "/models/enemies/guardian.glb" },
@@ -109,6 +117,111 @@ const actor = {
 };
 
 const state = { playing: true, loop: true, rate: 1, time: 0 };
+const compareActors = [];
+let compareMode = false;
+const compareLabelsEl = document.getElementById("compareLabels");
+
+function resetActor(target) {
+  if (target.root) scene.remove(target.root);
+  if (target.skeleton) scene.remove(target.skeleton);
+  target.root = null;
+  target.mixer = null;
+  target.action = null;
+  target.clips = [];
+  target.clip = null;
+  target.skeleton = null;
+}
+
+function leaveCompareMode() {
+  if (!compareMode && !compareActors.length) return;
+  for (const target of compareActors) resetActor(target);
+  compareActors.length = 0;
+  compareMode = false;
+  compareLabelsEl.classList.remove("on");
+  compareBtn.classList.remove("on");
+  compareBtn.textContent = "并排对比：机甲旧版 / 新版";
+}
+
+function makeActor(gltf, x = 0) {
+  const model = cloneSkinned(gltf.scene);
+  const root = new THREE.Group();
+  root.rotation.y = -Math.PI / 2;
+  root.position.x = x;
+  root.add(model);
+  normalize(model);
+  model.traverse((o) => {
+    if (o.isMesh || o.isSkinnedMesh) { o.castShadow = true; o.receiveShadow = true; }
+  });
+  scene.add(root);
+
+  const target = {
+    root,
+    mixer: new THREE.AnimationMixer(model),
+    action: null,
+    clips: gltf.animations.slice().sort((a, b) => a.name.localeCompare(b.name)),
+    clip: null,
+    skeleton: new THREE.SkeletonHelper(model),
+    height: 1.8,
+  };
+  target.skeleton.visible = bonesBtn.classList.contains("on");
+  scene.add(target.skeleton);
+  return target;
+}
+
+async function getGltf(entry) {
+  let gltf = cache.get(entry.url);
+  if (!gltf) {
+    gltf = await loader.loadAsync(entry.url);
+    cache.set(entry.url, gltf);
+  }
+  return gltf;
+}
+
+function setTargetClip(target, name) {
+  const clip = target.clips.find((c) => c.name === name);
+  target.mixer?.stopAllAction();
+  target.action = null;
+  target.clip = clip ?? null;
+  if (!clip || !target.mixer) return;
+  const action = target.mixer.clipAction(clip);
+  action.reset();
+  action.setLoop(state.loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+  action.clampWhenFinished = true;
+  action.play();
+  target.action = action;
+}
+
+async function loadCompareActors(oldEntry, newEntry) {
+  loadingEl.style.display = "grid";
+  loadingEl.textContent = "载入机甲旧版 / 新版…";
+  try {
+    const [oldGltf, newGltf] = await Promise.all([getGltf(oldEntry), getGltf(newEntry)]);
+    resetActor(actor);
+    leaveCompareMode();
+
+    compareMode = true;
+    compareActors.push(makeActor(oldGltf, -1.15), makeActor(newGltf, 1.15));
+    compareLabelsEl.classList.add("on");
+    compareBtn.classList.add("on");
+    compareBtn.textContent = "退出并排对比";
+    for (const b of allActorButtons) b.classList.remove("on");
+
+    const oldNames = new Set(compareActors[0].clips.map((c) => c.name));
+    actor.clips = compareActors[1].clips
+      .filter((c) => oldNames.has(c.name))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    actor.clip = null;
+    actor.action = null;
+    actor.mixer = null;
+    actor.skeleton = null;
+    renderClipList();
+    if (actor.clips.length) playClip(actor.clips[0].name);
+    loadingEl.style.display = "none";
+  } catch (e) {
+    loadingEl.textContent = `载入失败：${e.message}`;
+    fail(e);
+  }
+}
 
 /** 按包围盒把模型缩到 1.8m 并把脚底压到 y=0。预览要的是可比的尺度。 */
 function normalize(model) {
@@ -127,37 +240,12 @@ async function loadActor(entry) {
   loadingEl.style.display = "grid";
   loadingEl.textContent = `载入 ${entry.label}…`;
   try {
-    let gltf = cache.get(entry.url);
-    if (!gltf) {
-      gltf = await loader.loadAsync(entry.url);
-      cache.set(entry.url, gltf);
-    }
+    const gltf = await getGltf(entry);
+    leaveCompareMode();
+    resetActor(actor);
 
-    if (actor.root) scene.remove(actor.root);
-    if (actor.skeleton) { scene.remove(actor.skeleton); actor.skeleton = null; }
-
-    /* 每次都克隆：同一个 gltf.scene 被两个 mixer 驱动会互相打架，
-       而 cache 存的是原始 gltf —— 换回来时要的是干净的一份。 */
-    const model = cloneSkinned(gltf.scene);
-    const root = new THREE.Group();
-    /* 朝向修正：模型 forward 是 +X（character.js 有实测记录），
-       转 -90° 让它面对默认镜头，否则预览里永远是侧面。 */
-    root.rotation.y = -Math.PI / 2;
-    root.add(model);
-    actor.height = normalize(model);
-    model.traverse((o) => {
-      if (o.isMesh || o.isSkinnedMesh) { o.castShadow = true; o.receiveShadow = true; }
-    });
-    scene.add(root);
-
-    actor.root = root;
-    actor.mixer = new THREE.AnimationMixer(model);
-    actor.clips = gltf.animations.slice().sort((a, b) => a.name.localeCompare(b.name));
-
-    const bones = new THREE.SkeletonHelper(model);
-    bones.visible = bonesBtn.classList.contains("on");
-    scene.add(bones);
-    actor.skeleton = bones;
+    const loaded = makeActor(gltf);
+    Object.assign(actor, loaded);
 
     renderClipList();
     if (actor.clips.length) playClip(actor.clips[0].name);
@@ -190,6 +278,20 @@ function cloneSkinned(source) {
 }
 
 function playClip(name) {
+  if (compareMode) {
+    const oldTarget = compareActors[0];
+    const newTarget = compareActors[1];
+    if (!oldTarget || !newTarget) return;
+    const oldClip = oldTarget.clips.find((c) => c.name === name);
+    const newClip = newTarget.clips.find((c) => c.name === name);
+    if (!oldClip || !newClip) return;
+    setTargetClip(oldTarget, name);
+    setTargetClip(newTarget, name);
+    state.time = 0;
+    actor.clip = newClip;
+    for (const b of clipsEl.children) b.classList.toggle("on", b.dataset.clip === name);
+    return;
+  }
   const clip = actor.clips.find((c) => c.name === name);
   if (!clip || !actor.mixer) return;
   actor.mixer.stopAllAction();
@@ -204,10 +306,20 @@ function playClip(name) {
   for (const b of clipsEl.children) b.classList.toggle("on", b.dataset.clip === name);
 }
 
-/** 跳到片段的某一秒。mixer 的时间是权威，直接写它。 */
+/** 跳到片段的某一秒。两个对比演员始终使用相同的时间。 */
 function seekTo(seconds) {
-  if (!actor.action || !actor.clip) return;
-  state.time = Math.max(0, Math.min(actor.clip.duration, seconds));
+  const clip = actor.clip;
+  if (!clip) return;
+  state.time = Math.max(0, Math.min(clip.duration, seconds));
+  if (compareMode) {
+    for (const target of compareActors) {
+      if (!target.action) continue;
+      target.action.time = Math.min(state.time, target.clip.duration);
+      target.mixer.update(0);
+    }
+    return;
+  }
+  if (!actor.action || !actor.mixer) return;
   actor.action.time = state.time;
   actor.mixer.update(0);
 }
@@ -218,7 +330,7 @@ function seekTo(seconds) {
    找一个特定的 Boss 要扫视整块区域，而分组之后是"先定类型再选个体"。 */
 const actorsEl = document.getElementById("actors");
 const allActorButtons = [];
-for (const group of ["玩家", "Boss", "小怪"]) {
+for (const group of ["玩家", "Boss · 旧版", "Boss · 新版待审", "小怪"]) {
   const members = ACTORS.filter((a) => a.group === group);
   if (!members.length) continue;
 
@@ -234,6 +346,7 @@ for (const group of ["玩家", "Boss", "小怪"]) {
     b.textContent = a.label;
     b.dataset.actor = a.id;
     b.onclick = () => {
+      leaveCompareMode();
       for (const x of allActorButtons) x.classList.toggle("on", x.dataset.actor === a.id);
       loadActor(a);
     };
@@ -317,7 +430,11 @@ nprBtn.onclick = () => { npr.enabled = !npr.enabled; nprBtn.classList.toggle("on
 const bonesBtn = document.getElementById("bones");
 bonesBtn.onclick = () => {
   bonesBtn.classList.toggle("on");
-  if (actor.skeleton) actor.skeleton.visible = bonesBtn.classList.contains("on");
+  const on = bonesBtn.classList.contains("on");
+  if (actor.skeleton) actor.skeleton.visible = on;
+  for (const target of compareActors) {
+    if (target.skeleton) target.skeleton.visible = on;
+  }
 };
 const gridBtn = document.getElementById("grid");
 gridBtn.onclick = () => { grid.visible = !grid.visible; gridBtn.classList.toggle("on", grid.visible); };
@@ -389,9 +506,17 @@ function frame(now) {
   const raw = Math.min(0.05, (now - last) / 1000);
   last = now;
 
-  if (state.playing && actor.mixer && actor.clip) {
-    actor.mixer.update(raw * state.rate);
-    state.time = actor.action?.time ?? 0;
+  if (state.playing && actor.clip) {
+    if (compareMode) {
+      for (const target of compareActors) {
+        if (!target.mixer) continue;
+        target.mixer.update(raw * state.rate);
+      }
+      state.time = compareActors[1]?.action?.time ?? compareActors[0]?.action?.time ?? 0;
+    } else if (actor.mixer) {
+      actor.mixer.update(raw * state.rate);
+      state.time = actor.action?.time ?? 0;
+    }
   }
 
   if (camMode === "orbit" && !dragging) orbit.yaw += raw * 0.2;
@@ -411,13 +536,28 @@ function frame(now) {
   }
 
   hudEl.innerHTML = actor.clip
-    ? `<b>${actor.clip.name}</b><br>clip 数 <b>${actor.clips.length}</b> · ` +
-      `骨骼 <b>${actor.skeleton?.bones?.length ?? 0}</b> · 三角 <b>${renderer.info.render.triangles.toLocaleString()}</b>`
+    ? `<b>${actor.clip.name}</b>${compareMode ? " · 并排对比" : ""}<br>clip 数 <b>${actor.clips.length}</b> · ` +
+      `骨骼 <b>${(compareMode ? compareActors[0]?.skeleton : actor.skeleton)?.bones?.length ?? 0}</b> · 三角 <b>${renderer.info.render.triangles.toLocaleString()}</b>`
     : "";
 
   npr.render(now / 1000);
 }
 requestAnimationFrame(frame);
+
+const compareBtn = document.getElementById("comparePlayer");
+compareBtn.onclick = async () => {
+  if (compareMode) {
+    leaveCompareMode();
+    allActorButtons[0]?.classList.add("on");
+    await loadActor(ACTORS[0]);
+    return;
+  }
+  const oldEntry = ACTORS.find((a) => a.id === "mecha-old");
+  const newEntry = ACTORS.find((a) => a.id === "mecha-new");
+  if (!oldEntry || !newEntry) return;
+  searchEl.value = "m_";
+  await loadCompareActors(oldEntry, newEntry);
+};
 
 loadActor(ACTORS[0]);
 window.__lab = { actor, scene, camera, renderer, npr, state, playClip, seekTo };

@@ -6,6 +6,7 @@ import garden from "./garden.js";
 import snowfield from "./snowfield.js";
 import altar from "./altar.js";
 import bones from "./bones.js";
+import expanse from "./expanse.js";
 import highway from "./highway.js";
 
 /**
@@ -19,7 +20,11 @@ import highway from "./highway.js";
 export const SCENES = [arena, belfry, torii, bridge, garden, snowfield, altar, bones];
 
 // highway 是独立驾驶场，不进入肉鸽抽取池，但允许 ?scene=highway 精确访问。
-export const SCENE_BY_ID = Object.fromEntries([...SCENES, highway].map((s) => [s.id, s]));
+/* expanse（断城长台）和 highway 都**不进 SCENES**，理由相同：不是杂鱼区。
+   R48 的开阔场放一波杂兵会变成"满地图找人"，那正是它为 Boss 战优化掉的东西。 */
+export const SCENE_BY_ID = Object.fromEntries(
+  [...SCENES, expanse, highway].map((s) => [s.id, s])
+);
 
 export const DEFAULT_SCENE = "arena";
 

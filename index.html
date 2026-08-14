@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
     <meta name="theme-color" content="#0a0a0a" />
+    <link rel="preload" as="image" href="/tutorial-newbie.png" fetchpriority="high" />
     <title>机甲 · 技术底座</title>
     <!-- 样式由 src/main.js 里 import "./style.css" 引入。
          不要改回 <link href="/src/style.css">：dev 模式下 Vite 会把 CSS
@@ -15,35 +16,106 @@
       <div id="stage"></div>
 
       <!-- 调试浮层：当前 clip、混合权重、速度。debug.js 填内容 -->
-      <aside id="debug" aria-live="off"></aside>
+      <aside id="debug" class="hidden" aria-live="off"></aside>
 
-      <!-- 玩法浮层：血/关卡进度/敌人/本关教什么/出口提示。hud.js 填内容。
-           和 #debug 分开 —— 那个按 H 能藏，这个藏了就没法玩。 -->
-      <section id="hud">
-        <div id="hud-bar"><i></i></div>
-        <div id="hud-meta"></div>
-        <div id="hud-boons"></div>
+      <!-- 常驻 HUD 只保留一眼能读完的核心：关卡名、生命条、朱脉条。
+           具体数字仍留在隐藏节点供无障碍与自动验证读取，不参与画面排版。 -->
+      <section id="hud" aria-label="战斗状态">
+        <div class="hud-vitals">
+          <div class="hud-sigil" aria-hidden="true"><i></i><span>朱</span></div>
+          <div class="hud-stack">
+            <div class="hud-heading">
+              <strong id="hud-scene">未名之地</strong>
+              <span id="hud-level">第一脉</span>
+              <em id="hud-points"></em>
+              <span id="hud-chapter" hidden>01 / 10</span>
+              <small id="hud-state" hidden>交战</small>
+            </div>
+            <div class="hud-gauge hud-life">
+              <div id="hud-bar"><i></i><b></b></div>
+              <strong id="hud-hp" hidden>100 / 100</strong>
+            </div>
+            <div class="hud-gauge hud-vein">
+              <div id="hud-xp"><i></i><b></b></div>
+              <span id="hud-xp-value" hidden>0 / 36</span>
+            </div>
+          </div>
+        </div>
+        <div id="hud-meta" hidden></div>
+        <div id="hud-boons" hidden></div>
+        <div id="hud-xp-pop" aria-live="polite"></div>
       </section>
       <div id="hud-center"></div>
 
-      <div id="hint">
+      <!-- 第一关建立镜头结束后的整图教学。图内点击不关闭，
+           只点击周围黑色空白处继续，避免误触按键示意。 -->
+      <div id="tutorial-popup" class="tutorial-popup" aria-hidden="true">
+        <div class="tutorial-backdrop" aria-hidden="true"></div>
+        <div class="tutorial-card" role="dialog" aria-label="新手教程">
+          <img src="/tutorial-newbie.png" alt="新手操作与战斗指令教程" />
+        </div>
+      </div>
+
+      <!-- 节奏指引条。标记从两侧滑向中央圆环，压到环上按 = 踩点命中。
+           位置每帧由 beatguide.js 从 conductor.beat 算，不用 CSS 动画 ——
+           CSS 走文档时间轴，会和音频时钟漂开。 -->
+      <div id="beat-guide" aria-label="节律同步">
+        <div class="beat-readout beat-readout-chain">
+          <span>RHYTHM LINK</span>
+          <strong id="beat-chain">0</strong>
+          <small id="beat-multiplier">伤害 ×1.00</small>
+        </div>
+        <div class="beat-lane">
+          <div id="beat-track"></div>
+          <div id="beat-ring"></div>
+          <div id="beat-grade" aria-live="polite"></div>
+        </div>
+        <div class="beat-readout beat-readout-sync">
+          <span>SYNC</span>
+          <strong id="beat-sync">0%</strong>
+          <small id="beat-window">自由战斗</small>
+        </div>
+      </div>
+
+      <div id="skill-tree"></div>
+
+      <!-- 正式战斗的技能输入：WASD 只移动，H 开谱，其余字母每键发声并组成
+           两键 / 三键指令。命中后自动释放，不再唤回开发期右侧招式栏。 -->
+      <section id="combo-guide" class="hidden" aria-label="技能搓招表">
+        <header>
+          <span>LETTER COMMAND</span>
+          <strong>朱脉指令谱</strong>
+          <small>按 <kbd>H</kbd> 收起</small>
+        </header>
+        <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 始终移动，<kbd>H</kbd> 只负责开谱；其余指令字母每次按下都会发声。常用动作双击同键，复杂技能最多三键，命中后自动瞄准释放。</p>
+        <div id="combo-list"></div>
+        <footer>全部技能开局开放 · 佛龛只强化威力 / 冷却 / 范围</footer>
+      </section>
+
+      <div id="combo-input" aria-live="polite">
+        <small>COMMAND</small>
+        <strong id="combo-sequence">—</strong>
+        <span id="combo-readout">字母双击 / 三键搓招</span>
+      </div>
+
+      <div id="hint" class="hidden">
         <strong>机甲技术底座</strong>
-        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动 · 人形按 <kbd>Shift</kbd> 疾跑 · 鼠标拖拽转视角</span>
-        <span>招式在右侧面板 —— 可以直接点，也可以按按钮上标的键（标「点」的只能点）</span>
-        <span><kbd>N</kbd> 跳跃（空中再按 = <strong>二段跳</strong>，落地自动翻滚）· <strong>靠墙时按 <kbd>N</kbd> = 墙跑</strong>，墙上再按 = 蹬墙跃出，落地翻滚</span>
-        <span><kbd>5</kbd> <strong>裂变重组</strong>（解体→旋涡→重组，首次按会加载 5.5MB） · <kbd>7</kbd> <strong>人形⇄可驾驶摩托</strong>（v6 一体化资产，首次按加载 11MB；变形完直接能开，不换模型）</span>
-        <span>摩托形态：<kbd>W</kbd> 油门 · <kbd>W</kbd>+<kbd>Shift</kbd> <strong>抬头加速</strong> · <kbd>S</kbd> 刹车/倒车 · <kbd>A</kbd><kbd>D</kbd> 打把（车身相对，停着打把不转向）· <kbd>7</kbd> 变回人形</span>
-        <span><kbd>\</kbd> 刀光方向校准</span>
-        <span><strong>战役</strong>：线性 11 关（5 杂鱼 + 3 过渡 + 3 Boss）· 清场后走进门 = 下一关 · <kbd>Enter</kbd> 败北后重打本关 · <code>?level=b1</code> 跳关 · <code>?scene=arena</code> 自由模式</span>
-        <span><strong>法术</strong>：<kbd>,</kbd> 朱雀符（飞行弹）· <kbd>.</kbd> 落雷符（前方三道）· <kbd>/</kbd> 墨盾（1.5s 无敌）</span>
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 始终移动 · Boss 战继续沿原自动路线 · 按住左键拖拽转视角</span>
+        <span><strong>技能演奏</strong>：<kbd>JJ</kbd> 轻击 · <kbd>KK</kbd> 重击 · <kbd>JIO</kbd> 冰枪 · <kbd>JKL</kbd> 光矛；<kbd>H</kbd> 查看完整指令谱</span>
+        <span><kbd>Tab</kbd> 佛龛技能谱（安全时）· 全技能开局开放 · 朱红只强化属性并显示按键 · <kbd>'</kbd> 收起 / 拔出武器</span>
+        <span><kbd>NN</kbd> 跳跃（靠墙自动墙跑）· <kbd>JEV</kbd> 前滚闪避 · <kbd>JUB</kbd> 空中连斩 · <kbd>MM</kbd> 高跃下砸</span>
+        <span><kbd>VV</kbd> 裂变重组 · <kbd>JVM</kbd> 人形变摩托；摩托形态按 <kbd>V</kbd> 恢复人形</span>
+        <span>摩托形态：<kbd>W</kbd> 油门 · <kbd>W</kbd>+<kbd>Shift</kbd> <strong>抬头加速</strong> · <kbd>S</kbd> 刹车/倒车 · <kbd>A</kbd><kbd>D</kbd> 打把（车身相对，停着打把不转向）· <kbd>V</kbd> 变回人形</span>
+        <span><strong>战役</strong>：线性 10 关（5 杂鱼 + 1 飙车 + 1 跑酷 + 3 Boss）· 清场后走进门 = 下一关 · <kbd>Enter</kbd> 败北后重打本关 · <code>?level=b1</code> 跳关 · <code>?scene=arena</code> 自由模式</span>
+        <span><strong>法术</strong>：<kbd>JPC</kbd> 朱雀符 · <kbd>JPB</kbd> 落雷符 · <kbd>JPG</kbd> 墨盾</span>
         <span>调试：<kbd>Alt</kbd>+<kbd>,</kbd> 上一间 · <kbd>Alt</kbd>+<kbd>.</kbd> 下一间 · <kbd>Alt</kbd>+<kbd>`</kbd> 立刻清场开门 · <kbd>Alt</kbd>+<kbd>E</kbd> 清除 Boss（共 8 个场景，<code>?scene=id</code>）</span>
-        <span><kbd>Alt</kbd>+<kbd>N</kbd> NPR 开关 · <kbd>Alt</kbd>+<kbd>B</kbd> 骨架 · <kbd>Alt</kbd>+<kbd>M</kbd> MotionBricks · <kbd>Alt</kbd>+<kbd>/</kbd> 网格 · <kbd>H</kbd> 隐藏面板 · <kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>9</kbd> 逐条播放 · <kbd>0</kbd> 退出预览</span>
+        <span><kbd>Alt</kbd>+<kbd>N</kbd> NPR 开关 · <kbd>Alt</kbd>+<kbd>B</kbd> 骨架 · <kbd>Alt</kbd>+<kbd>M</kbd> MotionBricks · <kbd>Alt</kbd>+<kbd>/</kbd> 网格 · <kbd>H</kbd> 技能指令谱 · <kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>9</kbd> 逐条播放 · <kbd>0</kbd> 退出预览</span>
         <span>按住 <kbd>Z</kbd>/<kbd>X</kbd>/<kbd>C</kbd>/<kbd>V</kbd>/<kbd>F</kbd>/<kbd>Q</kbd> 切换 MotionBricks 风格</span>
       </div>
 
       <!-- 招式面板。按钮由 src/movepanel.js 从 MOVES 数组生成 —— 不要在这里
            手写招式列表，那会变成第二份清单，加一个动作就得改两处。 -->
-      <aside id="moves"></aside>
+      <aside id="moves" class="hidden"></aside>
 
       <div id="loading">加载模型…</div>
 

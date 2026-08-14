@@ -462,6 +462,9 @@ export async function buildStage(threeScene, spec, onProgress) {
 
   const colliders = [];
   const billboards = [];
+  /* 可被玩法系统引用的场景地标。出口、镜头和特效必须挂在同一个实际资产上，
+     不能再各自凭 bearing 猜一个“差不多”的位置。 */
+  const landmarks = new Map();
   /* 会摆动的件。spec 里写 sway 就进这个表，每帧由 animate() 重算旋转。
      悬挂物（钟、铁链、布幔）静止不动时最出戏 —— 它们**明显**该受重力和风，
      一动不动等于告诉玩家「这是贴在空气里的画」。 */
@@ -540,6 +543,7 @@ export async function buildStage(threeScene, spec, onProgress) {
           hx: r,
           hz: size / 2,
           yaw: item.yaw ?? 0,
+          object: holder,
         });
       }
       continue;
@@ -579,6 +583,21 @@ export async function buildStage(threeScene, spec, onProgress) {
       });
     }
     group.add(instance);
+
+    if (item.landmark) {
+      instance.updateWorldMatrix(true, true);
+      const bounds = new THREE.Box3().setFromObject(instance);
+      landmarks.set(item.landmark, {
+        name: item.landmark,
+        object: instance,
+        position: bounds.getCenter(new THREE.Vector3()),
+        boundsSize: bounds.getSize(new THREE.Vector3()),
+        quaternion: instance.getWorldQuaternion(new THREE.Quaternion()),
+        bearing: item.bearing ?? 0,
+        portalDiameter: item.portalDiameter ?? Math.min(bounds.max.y - bounds.min.y, size * 0.72),
+        planeAxis: item.planeAxis ?? "z",
+      });
+    }
 
     /* ── 摆动 ──
      * spec 里写 `sway: { amp, speed }` 就会每帧摆。记下**基准旋转**，
@@ -626,6 +645,7 @@ export async function buildStage(threeScene, spec, onProgress) {
           x: position.x + dir.x * offset * sign,
           z: position.z + dir.z * offset * sign,
           r,
+          object: instance,
         });
       }
     } else if (item.collider === "box") {
@@ -636,11 +656,14 @@ export async function buildStage(threeScene, spec, onProgress) {
         hx: (unit.x * size) / 2,
         hz: (unit.z * size) / 2,
         yaw,
+        object: instance,
       });
     } else {
       // 默认圆柱。shrink 用于边缘零散的件（碎石堆按包围盒会挡出一圈空气墙）
       const r = (Math.max(unit.x, unit.z) * size * (item.shrink ?? 1)) / 2;
-      colliders.push({ kind: "cylinder", x: position.x, z: position.z, r });
+      colliders.push({
+        kind: "cylinder", x: position.x, z: position.z, r, object: instance,
+      });
     }
   }
 
@@ -714,6 +737,18 @@ export async function buildStage(threeScene, spec, onProgress) {
     return logic.heightAt(x, z);
   }
 
+  /** 返回克隆后的地标位姿，调用者可以安全修改而不污染场景资产。 */
+  function landmark(name) {
+    const value = landmarks.get(name);
+    if (!value) return null;
+    return {
+      ...value,
+      position: value.position.clone(),
+      boundsSize: value.boundsSize.clone(),
+      quaternion: value.quaternion.clone(),
+    };
+  }
+
   /**
    * 地面边缘上的一个锚点，朝向场心。门摆在这里。
    *
@@ -753,6 +788,80 @@ export async function buildStage(threeScene, spec, onProgress) {
     }
   }
 
+  /* 镜头绝不能为了躲一块石头瞬移。真正挡住玩家的场景件改为柔和淡出：
+     射线使用实际网格高度，不再把半人高碎石当成直通天空的二维墙。 */
+  const occlusionRay = new THREE.Raycaster();
+  const occlusionTarget = new THREE.Vector3();
+  const occlusionDirection = new THREE.Vector3();
+  const fadedRoots = new Map();
+  let occludedCount = 0;
+
+  function prepareFadeRoot(root) {
+    let entry = fadedRoots.get(root);
+    if (entry) return entry;
+    const materials = [];
+    root.traverse((node) => {
+      if (!node.isMesh || !node.material) return;
+      const source = Array.isArray(node.material) ? node.material : [node.material];
+      const cloned = source.map((material) => material.clone());
+      node.material = Array.isArray(node.material) ? cloned : cloned[0];
+      for (const material of cloned) {
+        materials.push({
+          material,
+          opacity: material.opacity,
+          transparent: material.transparent,
+          depthWrite: material.depthWrite,
+        });
+      }
+    });
+    entry = { amount: 0, materials };
+    fadedRoots.set(root, entry);
+    return entry;
+  }
+
+  function fadeOccluders(camera, playerPosition, dt = 1 / 60) {
+    if (!camera || !playerPosition) return 0;
+    occlusionTarget.copy(playerPosition);
+    occlusionTarget.y += 1.05;
+    occlusionDirection.copy(occlusionTarget).sub(camera.position);
+    const distance = occlusionDirection.length();
+    if (distance < 0.5) return 0;
+    occlusionDirection.multiplyScalar(1 / distance);
+    occlusionRay.set(camera.position, occlusionDirection);
+    occlusionRay.near = 0.15;
+    occlusionRay.far = Math.max(0.2, distance - 0.35);
+
+    const hitRoots = new Set();
+    const checked = new Set();
+    for (const collider of colliders) {
+      const root = collider.object;
+      if (!root || checked.has(root)) continue;
+      checked.add(root);
+      if (occlusionRay.intersectObject(root, true).length) hitRoots.add(root);
+    }
+    occludedCount = hitRoots.size;
+
+    const roots = new Set([...fadedRoots.keys(), ...hitRoots]);
+    const k = 1 - Math.exp(-12 * Math.min(0.05, Math.max(0, dt)));
+    for (const root of roots) {
+      const entry = prepareFadeRoot(root);
+      const target = hitRoots.has(root) ? 1 : 0;
+      entry.amount += (target - entry.amount) * k;
+      if (!target && entry.amount < 0.002) entry.amount = 0;
+      for (const base of entry.materials) {
+        const opacity = THREE.MathUtils.lerp(base.opacity, Math.min(base.opacity, 0.12), entry.amount);
+        const transparent = base.transparent || entry.amount > 0.002;
+        if (base.material.transparent !== transparent) {
+          base.material.transparent = transparent;
+          base.material.needsUpdate = true;
+        }
+        base.material.opacity = opacity;
+        base.material.depthWrite = entry.amount < 0.05 ? base.depthWrite : false;
+      }
+    }
+    return occludedCount;
+  }
+
   /**
    * 悬挂件的摆动。每帧调用，time 由调用方给（秒）。
    *
@@ -788,8 +897,9 @@ export async function buildStage(threeScene, spec, onProgress) {
 
   return {
     spec, group, colliders,
-    resolve, groundHeightAt, groundHeightRaw, edgeAnchor,
-    faceCamera, animate, dispose,
+    resolve, groundHeightAt, groundHeightRaw, edgeAnchor, landmark,
+    faceCamera, fadeOccluders, animate, dispose,
+    get occludedCount() { return occludedCount; },
     swayCount: swayers.length,
   };
 }

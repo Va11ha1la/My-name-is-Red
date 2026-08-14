@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
+import { GOLD_FX_LAYER } from "./fxlayers.js";
 
 /**
  * 黑白红 NPR 后处理。一个 pass 干三件事：
@@ -9,16 +10,15 @@ import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
  *   2. 深度边缘检测 —— 出轮廓线（不用 outline mesh，省一遍绘制）
  *   3. 纸面噪声 + 轻微暗角 —— 压掉 3D 感
  *
- * 色彩往「墨黑 / 纸白 / 朱红」三色靠：保留原色的色相判断，只把
- * 明显偏红的像素留红，其余去饱和。这样机甲的橙红装甲还在，
- * 灰白部分变成纸色。
+ * 世界色彩严格往「墨黑 / 纸白 / 朱红」三色靠。金色刀光不在这里按颜色
+ * 猜测，而是放在专用 layer，完成 NPR 后再叠加；这样地面绝不会被误判。
  *
  * 可以整体关掉（main.js 里按 N），关掉时走直出渲染 —— 阶段 1 验证
  * 「模型和动画对不对」时不该被 shader 问题挡住。
  */
 
 /**
- * 三色化的四个阈值。**导出**是有原因的：
+ * 色调量化的阈值。**导出**是有原因的：
  *
  * 「这个颜色在成片里会读成红、墨还是纸」不是看着 hex 就能判断的 ——
  * 判据在下面那段 GLSL 里，而调色发生在 `casting/<ability>/config/settings.js`。
@@ -177,11 +177,30 @@ export class NprRenderer {
   }
 
   render(time) {
+    const originalMask = this.camera.layers.mask;
+    const goldBit = 1 << GOLD_FX_LAYER;
     if (!this.enabled) {
+      this.camera.layers.mask = originalMask | goldBit;
       this.renderer.render(this.scene, this.camera);
+      this.camera.layers.mask = originalMask;
       return;
     }
+    /* 世界渲染明确排除金色专层。不能让它先被 NPR 去色，再叠一次原色。 */
+    this.camera.layers.mask = originalMask & ~goldBit;
     this.pass.uniforms.uTime.value = time;
     this.composer.render();
+
+    /* 只叠加明确标记的金色特效。临时移除 scene.background，避免第二次 render
+       清/画背景覆盖掉 composer 已经输出的水墨画面。 */
+    const background = this.scene.background;
+    const autoClear = this.renderer.autoClear;
+    this.scene.background = null;
+    this.renderer.autoClear = false;
+    this.renderer.clearDepth();
+    this.camera.layers.set(GOLD_FX_LAYER);
+    this.renderer.render(this.scene, this.camera);
+    this.renderer.autoClear = autoClear;
+    this.scene.background = background;
+    this.camera.layers.mask = originalMask;
   }
 }

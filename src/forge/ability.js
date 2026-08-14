@@ -22,7 +22,7 @@
  *   castId     由桥接层写入
  */
 
-import { Group, Mesh, InstancedMesh, Vector3, Matrix4, Quaternion } from "three";
+import { Group, Mesh, InstancedMesh, Vector3, Matrix4, Quaternion, NormalBlending } from "three";
 import { advance, frame } from "./glow.js";
 
 export const Phase = Object.freeze({
@@ -41,6 +41,33 @@ const _scale = new Vector3();
 export const seg = (t, a, b) => Math.max(0, Math.min(1, (t - a) / Math.max(b - a, 1e-4)));
 export const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
+/*
+ * 自研技能统一的演出曲线。
+ *
+ * 导入技能的“快”不是简单把总时长砍半，而是主要位移和形变集中在前半秒，
+ * 后面仍留烟、碎屑和地面痕迹。指数曲线把 50% 的真实时间推进到约 83%，
+ * 因而每个技能原有的分段事件会更早撞在一起，但收尾仍有空间。
+ */
+const QUICKNESS = 3.2;
+const QUICKNESS_NORM = 1 - Math.exp(-QUICKNESS);
+export const snappyProgress = (raw) => {
+  const t = clamp01(raw);
+  return clamp01((1 - Math.exp(-QUICKNESS * t)) / QUICKNESS_NORM);
+};
+
+/*
+ * 一个有阻尼的整体尺度阶跃：0 → 约 1.19 的过冲 → 小幅回摆 → 1。
+ * 统一作用在技能根节点上，所以实体、光效和残留共享同一次“砰”地弹开，
+ * 不会出现主体回弹而粒子仍匀速飘的脱节。上限限制在 1.22，避免视觉范围
+ * 短暂大到和实际判定完全脱离。
+ */
+export const elasticScale = (raw) => {
+  const t = clamp01(raw);
+  const damp = Math.exp(-7 * t);
+  const scale = 1 - damp * (Math.cos(16 * t) + 0.28 * Math.sin(16 * t));
+  return Math.max(0, Math.min(1.22, scale));
+};
+
 export class ForgeAbility {
   /**
    * @param spec {
@@ -58,6 +85,21 @@ export class ForgeAbility {
     this.duration = spec.duration ?? 1.5;
     this.scene = scene;
 
+    /**
+     * ── 可调参数 ──
+     * `spec.params` 声明这个技能有哪些数字可以调，`this.p` 是它们的**当前值**。
+     *
+     * 为什么要这一层：上游那套的真正优势不是几何库，是**每个技能暴露几十个
+     * 参数、在浏览器里实时拖**。我一直在源码里写死数字，改一次要重新加载 ——
+     * 所以每个技能只调过两三轮就交付了，而调三十轮的东西必然更好。
+     *
+     * 技能实现里读 `a.p.xxx` 而不是写字面量。没声明的技能 `p` 是空对象，
+     * 老技能一行不用改。
+     */
+    this.paramSpec = spec.params ?? {};
+    this.p = {};
+    for (const [key, def] of Object.entries(this.paramSpec)) this.p[key] = def.value;
+
     this.group = new Group();
     this.group.name = `Forge:${spec.id}`;
     this.group.matrixAutoUpdate = false;
@@ -67,10 +109,13 @@ export class ForgeAbility {
     this.phase = Phase.IDLE;
     this.age = 0;
     this.u = 0;
+    this.rawU = 0;
+    this.presentationScale = 0;
     this.position = new Vector3();
     this.origin = new Vector3();
     this.direction = new Vector3(0, 0, 1);
     this.length = 1;
+    this.yaw = 0;
     this.castId = null;
 
     /** 所有发光层的材质，统一推进 u 和淡出。 */
@@ -81,10 +126,59 @@ export class ForgeAbility {
     this.pools = [];
 
     spec.build?.(this);
+    this.applyParams();
   }
 
   get isActive() { return this.phase !== Phase.IDLE && this.phase !== Phase.DONE; }
   get isFinished() { return this.phase === Phase.DONE; }
+  get paramCount() { return Object.keys(this.paramSpec).length; }
+
+  /**
+   * 把参数对象同步到已经存在的材质 / 几何实例。
+   *
+   * 上游编辑器能在暂停时继续生效，靠的不是重放技能，而是零时长帧里仍然
+   * 从 settings 读尺寸。这里沿用同一条规则：参数只保存无量纲随机结果之外的
+   * 尺寸和时间，`configure` 改 uniform，`animate(..., dt=0)` 重算当前帧姿态。
+   */
+  applyParams() {
+    this.spec.configure?.(this, this.p);
+    return this;
+  }
+
+  setParam(key, value) {
+    const def = this.paramSpec[key];
+    if (!def) return false;
+    let next = Number(value);
+    if (!Number.isFinite(next)) return false;
+    if (Number.isFinite(def.min)) next = Math.max(def.min, next);
+    if (Number.isFinite(def.max)) next = Math.min(def.max, next);
+    if (def.integer) next = Math.round(next);
+    this.p[key] = next;
+    this.applyParams();
+    return true;
+  }
+
+  setParams(values = {}) {
+    let changed = false;
+    for (const [key, value] of Object.entries(values)) {
+      const def = this.paramSpec[key];
+      if (!def) continue;
+      let next = Number(value);
+      if (!Number.isFinite(next)) continue;
+      if (Number.isFinite(def.min)) next = Math.max(def.min, next);
+      if (Number.isFinite(def.max)) next = Math.min(def.max, next);
+      if (def.integer) next = Math.round(next);
+      this.p[key] = next;
+      changed = true;
+    }
+    if (changed) this.applyParams();
+    return changed;
+  }
+
+  resetParams() {
+    for (const [key, def] of Object.entries(this.paramSpec)) this.p[key] = def.value;
+    this.applyParams();
+  }
 
   /* ── 建层的三个入口 ─────────────────────────────────────────────── */
 
@@ -93,6 +187,12 @@ export class ForgeAbility {
     const mesh = new Mesh(geometry, material);
     mesh.frustumCulled = false;
     if (y) mesh.position.y = y;
+    /* ── 混合方式决定画的先后 ──
+       两种都关了 depthWrite，所以深度缓冲挡不住它们，**顺序全靠 renderOrder**。
+       正常混合的烟要先画：它是"挡住背后"的，画在加法层之后会把光盖掉；
+       而加法层无论何时画都只是往上加，画在最后正好。
+       上游同一套编号（10 / 12），这里跟着用，混在同一个场景里才不会打架。 */
+    mesh.renderOrder = material.blending === NormalBlending ? 10 : 12;
     (parent ?? this.group).add(mesh);
     this.glowMaterials.push(material);
     return mesh;
@@ -186,8 +286,10 @@ export class ForgeAbility {
   /* ── 生命周期 ───────────────────────────────────────────────────── */
 
   _root(x, z, yaw = 0) {
-    if (yaw === 0) _m.makeTranslation(x, 0, z);
-    else { _m.makeRotationY(yaw); _m.setPosition(x, 0, z); }
+    _pos.set(x, 0, z);
+    _quat.setFromAxisAngle(_axis.set(0, 1, 0), yaw);
+    _scale.setScalar(this.presentationScale);
+    _m.compose(_pos, _quat, _scale);
     this.group.matrix.copy(_m);
     this.group.matrixWorldNeedsUpdate = true;
   }
@@ -202,6 +304,8 @@ export class ForgeAbility {
 
     this.age = 0;
     this.u = 0;
+    this.rawU = 0;
+    this.presentationScale = 0;
     this.phase = Phase.TRAVEL;
     this.group.visible = true;
 
@@ -210,16 +314,33 @@ export class ForgeAbility {
 
     /* 根节点默认转到瞄准方向。技能里凡是"沿 +Z"的层就自动对准了，
        以自身为心的技能不受影响（旋转对圆对称的东西无效）。 */
-    this._root(this.origin.x, this.origin.z, Math.atan2(this.direction.x, this.direction.z));
+    this.yaw = Math.atan2(this.direction.x, this.direction.z);
+    this._root(this.origin.x, this.origin.z, this.yaw);
     this.spec.spawn?.(this);
     return this;
+  }
+
+  /**
+   * 让附身型效果跟随宿主。只移动技能根节点，不改局部动画；铁衣的甲片因此
+   * 仍按自己的时间线开合，但角色走动时不会把一副空甲留在原地。
+   */
+  follow(origin) {
+    if (!this.isActive || !origin) return false;
+    this.origin.set(origin.x, 0, origin.z);
+    this.position.copy(this.origin);
+    this._root(this.origin.x, this.origin.z, this.yaw);
+    return true;
   }
 
   update(dt) {
     if (!this.isActive) return;
     this.age += dt;
-    const t = Math.min(1, this.age / this.duration);
+    const rawT = Math.min(1, this.age / this.duration);
+    const t = snappyProgress(rawT);
+    this.rawU = rawT;
     this.u = t;
+    this.presentationScale = elasticScale(rawT);
+    this._root(this.origin.x, this.origin.z, this.yaw);
 
     if (t < 0.55) this.phase = Phase.TRAVEL;
     else if (t < 0.8) this.phase = Phase.IMPACT;
@@ -252,6 +373,8 @@ export class ForgeAbility {
     this.group.visible = false;
     this.age = 0;
     this.u = 1;
+    this.rawU = 1;
+    this.presentationScale = 1;
     this.spec.reset?.(this);
   }
 

@@ -1,8 +1,10 @@
 # Combat SFX
 
-The game loads local files from this folder. `prompts.json` is the reproducible
-ElevenLabs authoring manifest; it is never fetched by the combat runtime and it
-contains no credentials.
+The game loads local files from this folder. Current combat cues are cut from
+distinct FSD50K CC0 recordings by
+`sfx-learning-lab/assemble_combat_cues_from_library.py`: one source per cue
+when possible, loudest event window only, then trimmed to the move length.
+`prompts.json` is the older ElevenLabs record and is never fetched at runtime.
 
 Generate the files with:
 

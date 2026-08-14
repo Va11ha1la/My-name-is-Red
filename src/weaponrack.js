@@ -19,8 +19,7 @@ import { ARSENAL, BY_KEY, HAND_WEAPONS, BIKE_WEAPONS, ArsenalPiece, gripPoseFor 
  * ── 部署动画是可逆的 ──
  * 每件武器一条一次性动画，正放 = 展开、倒放 = 收回。所以这里只需要维护
  * 一个 0~1 的 deploy 值并阻尼推进，不需要两条动画或两个状态机。
- * 人车变形不能这么做（人变车和车变人的中间路径不同），武器可以 ——
- * 它们是机械机构，倒放物理上说得通。
+ * 折叠武器（朱雀戟）手里保持收纳态，出招才展开；背上永远折着。
  *
  * ── 千刃是特例：oneShot ──
  * 碎裂重组的首尾都是完整的刀，中段才散开。它不是"展开后停在那儿"的姿态，
@@ -37,6 +36,11 @@ const AXIS_Z = new THREE.Vector3(0, 0, 1);
 // 复用的临时四元数：握姿每帧都可能重算，不在循环里 new
 const _qTilt = new THREE.Quaternion();
 const _qRoll = new THREE.Quaternion();
+const _aimOrigin = new THREE.Vector3();
+const _aimWorld = new THREE.Vector3();
+const _aimLocal = new THREE.Vector3();
+const _aimParentQ = new THREE.Quaternion();
+const _aimWantQ = new THREE.Quaternion();
 
 const DEPLOY_RATE = 3.4;    // 部署/收回速度（每秒推进多少 deploy 值）
 
@@ -150,6 +154,7 @@ export class WeaponRack {
     if (!BY_KEY.has(key) || key === this.handKey) return BY_KEY.get(this.handKey);
     const old = this.pieces.get(this.handKey);
     if (old) {
+      old.setBladeHeld(false, 0);
       old.root.visible = false;
       old.setDeploy(0);
     }
@@ -200,10 +205,15 @@ export class WeaponRack {
 
   /**
    * 每帧推进。
-   * @param inHand   玩法层判断"现在该握在手里吗"
-   * @param riding   是否摩托形态
+   * @param inHand     玩法层判断"现在该握在手里吗"
+   * @param riding     是否摩托形态
+   * @param attacking  这一帧是不是正在出招（折叠武器只在这时展开）
+   * @param glowing    是否进入真正的挥刃窗口（只在这段点亮刃缘）
+   * @param bladeFx    当前招式的刃光颜色与亮度
    */
-  update(dt, { inHand = false, riding = false } = {}) {
+  update(dt, {
+    inHand = false, riding = false, attacking = false, glowing = false, bladeFx = null,
+  } = {}) {
     if (!this.ready) return;
     this.wantHand = inHand;
 
@@ -231,8 +241,10 @@ export class WeaponRack {
             hand.setDeploy(0);
           }
         } else {
-          // 展开类：握在手上就展开，收回背上就折起来
-          const want = inHand ? 1 : 0;
+          /* 近战折叠武器（朱雀戟）：手里保持折叠，出招才展开。
+           * 远程（贯日）端起来就该滑出枪管，不能跟戟共用这条规矩。 */
+          const foldingMelee = hand.spec.kind === "melee";
+          const want = inHand && (!foldingMelee || attacking) ? 1 : 0;
           if (hand.deployT !== want) {
             const step = DEPLOY_RATE * dt;
             hand.setDeploy(
@@ -241,6 +253,9 @@ export class WeaponRack {
           }
         }
       }
+      /* 刃缘只在真正挥刀时亮。握持是机械本体，攻击窗口才出现能量刃与拖尾。 */
+      const glow = !riding && inHand && this.blend > 0.5 && glowing;
+      hand.setBladeHeld(glow, dt, bladeFx);
     }
 
     // ── 车载 ──
@@ -311,12 +326,40 @@ export class WeaponRack {
   /** 远程武器的枪口世界位置 + 朝向。给弹道用 */
   muzzle(out = new THREE.Vector3(), dirOut = new THREE.Vector3()) {
     const hand = this.hand;
-    if (!hand?.spec.ranged || !hand.oriented) return null;
-    // 摆正之后枪口在局部 +X 一个原长处 —— 和 bladeEnds 同一个约定
-    out.set(hand.rawLength ?? 1, 0, 0).applyMatrix4(hand.oriented.matrixWorld);
-    hand.oriented.getWorldPosition(dirOut);
+    if (!hand?.spec.ranged || !hand.align) return null;
+    /* 武器的统一约定存在 align 空间：握点为原点、枪口沿 +X。
+       oriented 是把原 GLB 主轴转进这套约定的内部校准层；从 oriented 自己的局部
+       +X 取方向等于把校准旋转重复算了一次，会得到近乎垂直的假枪口。 */
+    hand.align.updateWorldMatrix(true, false);
+    out.set(hand.rawLength ?? 1, 0, 0).applyMatrix4(hand.align.matrixWorld);
+    hand.align.getWorldPosition(dirOut);
     dirOut.subVectors(out, dirOut).normalize();
     return { position: out, direction: dirOut };
+  }
+
+  /**
+   * 让远程武器的真实长轴指向目标。骨骼叠层负责把上身摆成射击姿态，这里再把枪身
+   * 收到最后几度，避免“手看着在瞄准，子弹却从枪管侧面飞出去”。
+   */
+  aimAt(worldTarget, dt = 1 / 60) {
+    const hand = this.hand;
+    if (!hand?.spec.ranged || !hand.oriented || this.blend <= 0.5 || !hand.root.parent) {
+      return false;
+    }
+    hand.root.parent.updateWorldMatrix(true, false);
+    hand.oriented.getWorldPosition(_aimOrigin);
+    _aimWorld.copy(worldTarget).sub(_aimOrigin);
+    if (_aimWorld.lengthSq() < 1e-6) return false;
+    _aimWorld.normalize();
+    hand.root.parent.getWorldQuaternion(_aimParentQ).invert();
+    _aimLocal.copy(_aimWorld).applyQuaternion(_aimParentQ).normalize();
+    _aimWantQ.setFromUnitVectors(AXIS_X, _aimLocal);
+    /* #poseHand 在武器尚未完全入手时每帧都会重写一次握姿。如果这里继续从那份
+       握姿做小比例 slerp，枪管永远只能追到目标方向的三分之一，视觉上就会垂向
+       地面。目标与手骨本身都已经由上层平滑，直接写闭环结果反而连续且准确。 */
+    hand.root.quaternion.copy(_aimWantQ);
+    hand.root.updateWorldMatrix(true, true);
+    return true;
   }
 
   /** 车载武器的开火点（多门就轮流） */

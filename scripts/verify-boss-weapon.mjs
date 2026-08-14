@@ -8,25 +8,31 @@
  *
  * ── 判据 ──
  * 把手的世界坐标投影到柄的轴线（柄尾 → 锤头），得到参数 t：
- * 0 = 柄尾，1 = 锤头。要求三条：
- *   1. **左手** t ∈ [−0.25, 0.72]。左手是自由变量（右手是锚点，见下）。
- *      滑到柄尾后面一点可以接受（读成"握在杆子末端"），
- *      但不能越过右手跑到锤头那一侧。
+ * 0 = 柄尾，1 = 锤头。锤头在**左手**外侧，所以左手 t 大、右手 t 小。要求三条：
+ *   1. **左手** t ∈ [0.10, 1.05]。左手是自由变量（右手是锚点，见下），
+ *      它更靠近锤头；滑到锤头附近可以接受，但不能掉到柄尾那一侧去。
  *   2. **锤头不入地** head.y > 0.05。整个位姿算错时两个 t 都可能正常，
  *      只有这条能抓到 —— 它是唯一不依赖柄自身坐标系的判据。
  *   3. **锤长在身高的 [0.4, 1.3] 倍之间**。一把 6.5m 的锤（比 Boss 还高）
  *      两个 t 都是正常值，得单独卡。这一条真的抓到过 bug。
+ *
+ * ── ⚠️ 这套判据抓不到"锤子装反了" ──
+ * 血的教训：锤头装在错误的一端时，上面三条**全部通过** ——
+ * 因为它们量的都是"手和柄的相对关系"，而柄反过来之后这个关系依然成立
+ * （只是 t 的大小对调）。用户看到的是"用手柄那一段砸地"，判据一无所知。
+ * 管这件事的是 **scripts/probe-slam-offline.mjs**：下砸的终点是把锤头
+ * 砸进地面，所以冲击帧最低的那一端就是锤头。改了挂载逻辑要**两个都跑**。
  *
  * ── ⚠️ 两个假判据，别加回来 ──
  * 都是"拿被测对象自己的定义去测它自己"，恒真：
  *
  *   a) **手到轴线的垂距** —— 恒等于 0.000。柄轴就是两手连线定义的，
  *      手当然落在自己定义的那条线上。
- *   b) **右手的 t** —— 恒等于 GRIP_ANCHOR（0.62）。bossweapon.js 就是
- *      按"右手落在柄的 62% 处"反推柄尾位置的。
+ *   b) **右手的 t** —— 恒等于 1 − GRIP_ANCHOR（0.38）。bossweapon.js 就是
+ *      按"右手落在从柄尾数 38% 处"反推柄尾位置的。
  *
  * 一个永远通过的判据比没有判据更坏：它让人以为验过了。
- * 右手 t 仍然打印出来，但当**自检**用 —— 它必须恒等于 0.62，
+ * 右手 t 仍然打印出来，但当**自检**用 —— 它必须恒等于 0.38，
  * 偏了说明挂载逻辑本身被改坏了。
  *
  * 用法:
@@ -41,11 +47,15 @@ import { tmpdir } from "node:os";
 
 const ALL = process.argv.includes("--all");
 const args = process.argv.slice(2).filter((a) => a !== "--all");
-const BASE = "http://127.0.0.1:5192";
+/* 本项目的 5192 开发服务当前绑定 localhost/::1；写死 127.0.0.1 会直接
+   导航到 chrome-error://chromewebdata/，随后被误报成“场景没加载”。 */
+const BASE = "http://localhost:5192";
 const URL_ARG = args[0]?.startsWith("http") ? args[0] : `${BASE}/?scene=altar`;
 const WAIT_MS = Number(args.find((a) => !a.startsWith("http")) ?? 95) * 1000;
 
-const SCENES = ["altar", "arena", "belfry", "torii", "bridge", "garden", "snowfield", "bones"];
+/* arena / garden 的 Boss 已按用户要求从运行时图鉴移除。武器资产仍保留，
+   但 --all 只应验证实际会生成 Boss 的场景，不能把“按设计没有 Boss”报成失败。 */
+const SCENES = ["altar", "belfry", "torii", "bridge", "snowfield", "bones"];
 
 const PROFILE = join(tmpdir(), "mecha-verify-bossweapon");
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
@@ -191,13 +201,15 @@ async function probeOnce(url, label) {
     return false;
   }
 
-  /* 阈值见文件头。左手是唯一的自由变量；右手 t 恒为 0.62（自检用）。 */
-  const okL = data.L.t >= -0.25 && data.L.t <= 0.72;
+  /* 阈值见文件头。左手是唯一的自由变量；右手 t 恒为 0.38（自检用）。
+     锤头翻到左手外侧之后，右手成了靠柄尾的那只 —— 它钉在从柄尾数
+     1 − GRIP_ANCHOR = 0.38 处，左手在 0.62 附近、更靠近锤头。 */
+  const okL = data.L.t >= 0.1 && data.L.t <= 1.05;
   const okGround = data.headY > 0.05;
   const ratio = data.bossHeight ? data.weaponLength / data.bossHeight : null;
   const okSize = ratio === null || (ratio >= 0.4 && ratio <= 1.3);
   // 自检：右手锚点没跑偏（不计入通过与否，跑偏了说明挂载逻辑改坏了）
-  const anchorOk = Math.abs(data.R.t - 0.62) < 0.02;
+  const anchorOk = Math.abs(data.R.t - 0.38) < 0.02;
   const ok = okL && okGround && okSize;
 
   console.log(
@@ -242,7 +254,7 @@ async function probeOnce(url, label) {
   await send("Page.enable");
   await send("Runtime.enable");
 
-  console.log(`阈值：左手 t ∈ [−0.25, 0.72] · 锤头不入地 · 锤长 0.4~1.3× 身高（右手 t 恒 0.62，锚点自检）\n`);
+  console.log(`阈值：左手 t ∈ [0.10, 1.05] · 锤头不入地 · 锤长 0.4~1.3× 身高（右手 t 恒 0.38，锚点自检）\n`);
   console.log("场景        Boss   动作        锤长      左手               右手               锤头");
 
   let bad = 0;

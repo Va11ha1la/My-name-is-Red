@@ -37,7 +37,7 @@ const loader = new GLTFLoader();
    宁可多留：InstancedMesh 的容量只是一次性的缓冲区，空槽不进 draw call。 */
 const PROPS = {
   // 悬吊铁链：机械鸟居的横梁上垂下来，高速经过时被气流抽甩
-  chain: { file: "chain.glb", basis: "height", capacity: 32, motion: "lash" },
+  chain: { file: "chain.glb", basis: "height", capacity: 64, motion: "lash" },
   // 朱红巨钟：吊在鸟居正中，摆动带一点扭转
   bell: { file: "bell.glb", basis: "height", capacity: 8, motion: "swing" },
   // 灯笼：路侧栏杆上方，摆幅比钟小、频率快
@@ -57,7 +57,10 @@ const PROPS = {
  *
  * 归一���不吃任何硬编码常量：重生一次资产，这里自动跟着变。
  */
-function bakeGeometry(scene, basis) {
+/* **导出**给跑酷关（src/parkour/track.js）复用：它也要把同一批 props 塞进
+   InstancedMesh。抄第二份归一化的话，重生资产时两条路会各自漂移 ——
+   表现是「公路上的链子和走廊里的链子不一样大」，看着像美术问题，实际是两份代码。 */
+export function bakeGeometry(scene, basis) {
   scene.updateWorldMatrix(true, true);
 
   let geometry = null;
@@ -191,6 +194,8 @@ export function createPropLayer(group, props, palette) {
       size,
       phase,
       swing: extra?.swing ?? 1,
+      segmentZ: pose.z + local.z,
+      bridgeChain: Boolean(extra?.bridgeChain),
     });
   }
 
@@ -203,7 +208,7 @@ export function createPropLayer(group, props, palette) {
    *               1000km/h 掠过时链子被抽得几乎水平。这是这条路上
    *               唯一「速度感」不靠模糊、而靠环境反应表达的地方。
    */
-  function animate(time, speed = 0) {
+  function animate(time, speed = 0, bridge = null) {
     // 0~1 的速度系数。278 m/s = 1000km/h 是这条路的极速
     const rush = THREE.MathUtils.clamp(Math.abs(speed) / 278, 0, 1);
 
@@ -212,6 +217,12 @@ export function createPropLayer(group, props, palette) {
       for (let i = 0; i < slot.anchors.length; i += 1) {
         const a = slot.anchors[i];
         const t = time + a.phase;
+        const bridgeFalloff = bridge
+          ? 0.3 + Math.exp(-Math.abs(a.segmentZ - bridge.playerZ) / 82) * 0.7
+          : 0;
+        const bridgePull = bridge
+          ? (bridge.roll * 1.65 + bridge.velocity * 0.11) * bridgeFalloff
+          : 0;
 
         dummy.position.set(a.x, a.y, a.z);
         dummy.rotation.set(0, a.yaw, 0);
@@ -224,16 +235,19 @@ export function createPropLayer(group, props, palette) {
           const amp = (0.055 + rush * 0.26) * a.swing;
           dummy.rotation.z = Math.sin(t * 1.35) * amp;
           dummy.rotation.x = Math.sin(t * 0.93 + 1.1) * amp * 0.55;
+          dummy.rotation.z += bridgePull * 0.55;
         } else if (motion === "lash") {
           /* 锁链抽打：低速是垂坠微摆，高速变成不规则的甩鞭。
              两个不同频率的正弦相乘制造「抽」的爆发感 ——
              单一正弦读起来像钟摆，不像链子。 */
-          const base = 0.09 + rush * 0.55;
+          const base = a.bridgeChain ? 0.035 + rush * 0.075 : 0.09 + rush * 0.55;
           const crack = Math.sin(t * 2.1) * Math.sin(t * 5.7 + a.phase * 2.3);
           dummy.rotation.z = crack * base * a.swing;
           dummy.rotation.x = Math.sin(t * 3.3 + 0.6) * base * 0.7 * a.swing;
           // 高速时链子被向后甩：整体绕挂点朝车尾偏
-          dummy.rotation.x -= rush * 0.45;
+          dummy.rotation.x -= rush * (a.bridgeChain ? 0.08 : 0.45);
+          // The bridge moves first; long chains lag and swing past it.
+          dummy.rotation.z += bridgePull * (a.bridgeChain ? 1.35 : 1);
         } else if (motion === "spin") {
           // 法轮自转。速度越高转得越快，是最直白的速度反馈
           dummy.rotation.z = t * (0.6 + rush * 5.5) * a.swing;

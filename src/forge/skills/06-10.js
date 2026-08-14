@@ -28,7 +28,7 @@ const _v = new Vector3();
  * ══════════════════════════════════════════════════════════════════════ */
 export const arcChain = {
   id: "arc", label: "电弧", duration: 0.9, palette: "arc",
-  aim: { shape: "line", range: 14 },
+  aim: { shape: "line", range: 20 },
   /** 跳几个目标。视觉和判定共用这个数。 */
   HOPS: 4,
 
@@ -112,7 +112,7 @@ export const arcChain = {
  * ══════════════════════════════════════════════════════════════════════ */
 export const stormPool = {
   id: "pool", label: "雷池", duration: 4.0, palette: "arc",
-  aim: { shape: "zone", range: 12, radius: 3.4 },
+  aim: { shape: "zone", range: 20, radius: 3.4 },
   RADIUS: 3.4,
 
   build(a) {
@@ -143,7 +143,8 @@ export const stormPool = {
       a.wander.push({ m, phase: i * 0.25 });
     }
 
-    a.mist = createSpriteMaterial("arc", { mode: 1, count: 34, reach: 3.2, size: 0.16, rise: 2.4, shape: 0 });
+    // 雾是遮挡层，不是电光层。用冷白灰 + 正常混合，避免 NPR 压成红球。
+    a.mist = createSpriteMaterial("mist", { mode: 1, count: 34, reach: 3.2, size: 0.16, rise: 2.4, shape: 0 });
     a.glow(createSpriteGeometry(34), a.mist);
     a.pulse = createRingMaterial("arc", { reach: stormPool.RADIUS, thickness: 0.5, grow: 1, lift: 0.06 });
     a.glow(createRingGeometry(96), a.pulse);
@@ -187,7 +188,7 @@ export const stormPool = {
  * ══════════════════════════════════════════════════════════════════════ */
 export const moltenCore = {
   id: "molten", label: "熔核", duration: 2.8, palette: "ash",
-  aim: { shape: "zone", range: 10, radius: 3.6 },
+  aim: { shape: "zone", range: 20, radius: 3.6 },
   CHARGE: 0.57,
 
   build(a) {

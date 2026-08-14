@@ -1,5 +1,5 @@
 /**
- * 发光层材质 —— 20 个技能共用的六种发光零件。
+ * 发光层材质 —— 22 个技能共用的六种发光零件。
  *
  * ══════════════════════════════════════════════════════════════════════
  * 这一层和实体层的分工
@@ -20,7 +20,7 @@
  *    要层次就画成**几条分开的线**，中间留空。
  */
 
-import { ShaderMaterial, AdditiveBlending, DoubleSide, Color, Vector2, Vector3 } from "three";
+import { ShaderMaterial, AdditiveBlending, NormalBlending, DoubleSide, Color, Vector2, Vector3 } from "three";
 import { noiseGLSL } from "../casting/linear/shaders/lib/noise.glsl.js";
 import { palette } from "./palette.js";
 
@@ -119,13 +119,27 @@ const LIB = /* glsl */ `
   }
 `;
 
-const mk = (pal, vert, frag, extra = {}) => new ShaderMaterial({
+/**
+ * @param opts.normal true = 正常混合（NormalBlending），false/省略 = 加法混合
+ *
+ * ── 为什么需要这个开关 ──
+ * 加法混合把颜色**加**到背景上，所以它永远比背景亮、永远没有暗部。
+ * 那对电和光是对的（它们本来就是在发光），对**烟、雾、尘**是错的 ——
+ * 烟是靠**挡住背后的东西**存在的，加法混合下它反而把背后照亮了。
+ *
+ * 结果就是"一堆发光的红球"：软圆点 + 加法混合 + NPR 量化，
+ * 三者叠在一起必然得到纯色发光圆盘。
+ *
+ * 上游六个技能的烟尘层**全部**是 `additive: false`，零例外。
+ * 我一个都没这么做，所以红球出现在四个技能里。
+ */
+const mk = (pal, vert, frag, extra = {}, opts = {}) => new ShaderMaterial({
   uniforms: { ...base(pal), ...extra },
   vertexShader: vert,
   fragmentShader: frag,
   transparent: true,
   depthWrite: false,
-  blending: AdditiveBlending,
+  blending: opts.normal ? NormalBlending : AdditiveBlending,
   side: DoubleSide,
   toneMapped: false,
 });
@@ -187,7 +201,7 @@ export const createRingMaterial = (pal = "bone", o = {}) => mk(pal, RING_V, RING
   uGrow: { value: o.grow ?? 0.5 },      // 0.5 = sqrt，冲击波
   uLift: { value: o.lift ?? 0.05 },
   uLines: { value: o.lines ?? 1 },
-});
+}, { normal: !!o.normal });
 
 /* ══════════════════════════════════════════════════════════════════════
  * 2. 束 —— 电弧、藤、流线、拖尾、焰舌
@@ -342,7 +356,7 @@ const DISC_V = /* glsl */ `
 `;
 
 const DISC_F = /* glsl */ `
-  uniform float uTime, u, uSeed, uFade, uIntensity, uMode, uFill;
+  uniform float uTime, u, uSeed, uFade, uIntensity, uMode, uFill, uHold;
   uniform vec3 uBody, uMid, uCore, uGlow, uHot;
   varying float vR, vA;
   ${noiseGLSL}
@@ -369,7 +383,8 @@ const DISC_F = /* glsl */ `
       float lip = 1.0 - smoothstep(0.0, 0.09, abs(vR - grow));
       t = disc * (shell * uFill * (0.35 + 0.3 * crack) + lip * 0.9);
     }
-    t *= (1.0 - smoothstep(0.45, 1.0, u));
+    // 普通冲击层随自己的推进消退；残留层把生灭交给统一的 uFade。
+    t *= mix(1.0 - smoothstep(0.45, 1.0, u), 1.0, uHold);
     if (t < 0.02) discard;
     gl_FragColor = vec4(forgeShade(t * 1.15, uBody, uMid, uCore, uHot, 0.06) * uIntensity,
                         clamp(t * 1.35, 0.0, 1.0) * uFade);
@@ -381,6 +396,7 @@ export const createDiscMaterial = (pal = "ash", o = {}) => mk(pal, DISC_V, DISC_
   uRadius: { value: o.radius ?? 3.2 },
   uMode: { value: o.mode ?? 0 },
   uFill: { value: o.fill ?? 1 },
+  uHold: { value: o.hold ? 1 : 0 },
 });
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -489,7 +505,7 @@ const SPRITE_V = /* glsl */ `
 `;
 
 const SPRITE_F = /* glsl */ `
-  uniform float uFade, uIntensity, uShape;
+  uniform float uTime, uFade, uIntensity, uShape;
   uniform vec3 uBody, uMid, uCore, uGlow, uHot;
   varying float vLife, vIdx;
   varying vec2 vQuad;
@@ -502,13 +518,20 @@ const SPRITE_F = /* glsl */ `
      *   0 软点  —— 雾、烟。圆但边缘极软，看不出轮廓
      *   1 碎片  —— 火星、碎屑、灰。**多边形**，每个转角不同
      *   2 拉丝  —— 水滴、飞溅。沿一个方向拉长
-     * 这一条改完之后 20 个技能的粒子层全部受益，因为它们共用这个材质。 */
+     * 这一条改完之后 22 个技能的粒子层全部受益，因为它们共用这个材质。 */
     float d = length(vQuad);
     float t;
 
     if (uShape < 0.5) {
-      if (d > 1.0) discard;
-      t = (1.0 - d * d) * vLife;
+      /* 烟 / 雾 / 尘：**fbm 侵蚀过的团**，不是圆点。
+         上游 ParticleShape.SMOKE 的做法 ——
+             smoothstep(1.0, 0.05, d + fbm3(...) * 0.42)
+         关键在噪声加在**距离**上而不是乘在亮度上：
+         加在距离上，边界本身被啃出缺口；乘在亮度上只是把圆点涂花，
+         轮廓还是正圆。这两者的差别就是"烟"和"发光球"的差别。
+         噪声里带 uTime，所以团在自己翻腾，不是一张静止的贴图。 */
+      float n = fbm3(vec3(vQuad * 1.6, vIdx * 21.0 + uTime * 0.25));
+      t = smoothstep(1.0, 0.05, d + n * 0.42) * vLife * 0.9;
     } else if (uShape < 1.5) {
       /* 碎片：把圆的半径按角度扰动 —— 得到不规则多边形。
          每个实例的扰动相位不同（vIdx），所以没有两片一样。 */
@@ -526,6 +549,26 @@ const SPRITE_F = /* glsl */ `
     }
 
     if (t < 0.03) discard;
+
+    if (uShape < 0.5) {
+      /* 烟走**正常混合**，所以这里不能再用 forgeShade 的四段发光 ——
+         那套映射是给"在发光的东西"用的，t 高就往热色走。
+         烟不发光，它只有**明度**：厚的地方接近本体色（近白），
+         薄的地方靠 alpha 变透明。这样它才会挡住背后的东西，
+         而不是把背后照亮。
+
+         ── 薄处**不能压暗** ──
+         直觉是"薄=淡=暗"，但正常混合下"淡"已经由 alpha 表达了；
+         再把颜色也压暗，薄边就成了一圈脏灰。ash.mid 是 #7d736b，
+         再乘 0.55 直接掉进 NPR 最低那一档，实拍出来是烟周围镶了圈污渍。
+         正确做法：**颜色几乎不变，只让 alpha 变** —— 真实的雾也是这样，
+         薄雾和浓雾是同一个白，区别只在你能透过它看到多少。 */
+      vec3 smoke = mix(uMid, uBody, smoothstep(0.05, 0.6, t));
+      smoke = mix(smoke, uCore, smoothstep(0.85, 1.0, t) * 0.3);
+      gl_FragColor = vec4(smoke * uIntensity, clamp(t * 1.15, 0.0, 1.0) * uFade);
+      return;
+    }
+
     gl_FragColor = vec4(forgeShade(t * 1.4, uBody, uMid, uCore, uHot, 0.05) * uIntensity,
                         clamp(t * 1.3, 0.0, 1.0) * uFade);
   }
@@ -538,18 +581,134 @@ export const createSpriteMaterial = (pal = "porcelain", o = {}) => mk(pal, SPRIT
   uReach: { value: o.reach ?? 2.5 },
   uSize: { value: o.size ?? 0.12 },
   uRise: { value: o.rise ?? 3 },
-  /** 0 = 软点（雾/烟）　1 = 碎片（火星/碎屑）　2 = 拉丝（水滴） */
+  /** 0 = 烟团（fbm 侵蚀，正常混合）　1 = 碎片（火星/碎屑）　2 = 拉丝（水滴） */
   uShape: { value: o.shape ?? 1 },
-});
+  // 烟团**必须**走正常混合，理由见 mk 的注释。这一条是自动的，不给调用方选。
+}, { normal: (o.shape ?? 1) < 0.5 });
+
 
 /* ══════════════════════════════════════════════════════════════════════
- * 6. 球壳 —— 爆裂球、水牢、护罩、引力井
+ * 7. 雾幕 —— 开放的贴地薄纱
  *
- * ── 细分至少给 4 ──
- * 用 IcosahedronGeometry(1, 2)（320 面）时，实拍里浪体的**侧影是多边形**，
- * 一眼看出是个低模球。菲涅耳边缘光恰恰画在侧影上，所以这里对面数的
- * 要求比普通实体高。4 级细分（5120 面）才让边缘读成圆的。
+ * 这不是球壳，也不是一堆 sprite：几条宽 ribbon 沿地面向外铺开，
+ * 每条有自己的层高、翻卷和侵蚀边。正常混合让它真正遮挡背景，
+ * fbm 只侵蚀边界，不拿来做一张"红色噪声贴图"。
  * ══════════════════════════════════════════════════════════════════════ */
+
+const VEIL_V = /* glsl */ `
+  #define TAU 6.283185307179586
+  uniform float uTime, u, uSeed, uReach, uHeight, uWidth, uLift;
+  uniform float uLayers, uTurbulence, uSpeed, uGrowEnd, uLayerSpread, uFadeStart;
+  attribute float aVeil;
+  varying vec2 vVeil;
+  varying float vLayer, vFold, vEnabled, vAngle;
+  ${noiseGLSL}
+
+  void main() {
+    float id = aVeil;
+    float t = position.x;
+    float side = position.y;
+    vEnabled = step(id + 0.5, uLayers);
+    float layer = clamp(id / max(uLayers - 1.0, 1.0), 0.0, 1.0);
+    float phase = id * 2.39996 + uSeed * 0.017;
+    float growth = smoothstep(0.0, max(uGrowEnd, 0.01), u);
+    float front = pow(clamp(growth, 0.0, 1.0), 0.72);
+
+    /* 每个实例是一圈完整的竖向雾纱。多圈不同半径的雾纱互相遮挡，
+       形成厚雾，而不是从中心放射出去的扇形三角片。 */
+    float angle = t * TAU + uTime * uSpeed * (0.025 + layer * 0.045);
+    float cx = cos(angle), cz = sin(angle);
+    float band = mix(0.18, 1.0, pow(layer, 0.78)) * uLayerSpread;
+    float radialNoise = snoise(vec3(cx * 1.8, cz * 1.8,
+      id * 0.37 + uTime * uSpeed + uSeed));
+    float radial = uReach * front * band
+                 + radialNoise * uTurbulence * (0.07 + uReach * 0.025);
+
+    float fold = snoise(vec3(cx * 2.1 + phase, cz * 2.1 - phase,
+      uTime * uSpeed * 1.35 + id * 0.19));
+    float settle = smoothstep(uFadeStart, 1.0, u);
+    float riseMask = pow(clamp(fold * 0.5 + 0.5, 0.0, 1.0), 2.2)
+                   * (0.45 + 0.55 * layer);
+    float baseY = 0.08 + pow(layer, 1.28) * uHeight * 0.58;
+    float halfHeight = uWidth * mix(0.34, 0.62, layer);
+    float y = baseY + side * halfHeight
+            + fold * uHeight * (0.045 + 0.12 * layer)
+            + settle * uLift * riseMask * (0.30 + 0.92 * max(side, 0.0));
+
+    vec3 p = vec3(cx * radial, y, cz * radial);
+    vVeil = vec2(t, side);
+    vLayer = layer;
+    vFold = fold;
+    vAngle = angle;
+    gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(p, 1.0);
+  }
+`;
+
+const VEIL_F = /* glsl */ `
+  uniform float uTime, u, uSeed, uFade, uIntensity;
+  uniform float uGrowEnd, uFadeStart, uErosion, uErodeScale;
+  uniform float uStrata, uStrataScale, uOpacity, uSpeed;
+  uniform vec3 uBody, uMid, uCore, uGlow, uHot;
+  varying vec2 vVeil;
+  varying float vLayer, vFold, vEnabled, vAngle;
+  ${noiseGLSL}
+
+  void main() {
+    if (vEnabled < 0.5) discard;
+    float t = vVeil.x;
+    float side = vVeil.y;
+    float growth = smoothstep(0.0, max(uGrowEnd, 0.01), u);
+    float settle = smoothstep(uFadeStart, 1.0, u);
+    float retreat = 1.0 - smoothstep(uFadeStart, 1.0, u) * 0.58;
+
+    // 中心保持连续，只让上下边缘被 fbm 咬开，避免透明三角形显出网格。
+    float cx = cos(vAngle), cz = sin(vAngle);
+    float grain = fbm3(vec3(cx * uErodeScale, cz * uErodeScale,
+      vLayer * 11.0 + side * 0.65 + uTime * uSpeed * 0.65));
+    float ragged = abs(side) + (grain - 0.50) * uErosion * 1.15;
+    float body = smoothstep(1.04, 0.52, ragged);
+    float innerMist = smoothstep(0.10, 0.62, grain + 0.18);
+    float density = body * mix(1.0, innerMist, uErosion * 0.30)
+                  * growth * retreat;
+
+    // 收尾把完整雾幕撕成几段，只留下会抬升的薄缕。
+    float breakup = smoothstep(-0.18, 0.62,
+      snoise(vec3(cx * 2.7, cz * 2.7,
+        vLayer * 13.0 + uTime * uSpeed * 0.5 + uSeed)));
+    density *= mix(1.0, breakup * (0.48 + 0.52 * max(vFold, 0.0)), settle);
+
+    // 水平层理：不是彩色裂缝，而是雾的厚薄带。
+    float strata = smoothstep(-0.55, 0.62,
+      snoise(vec3(cx * uStrataScale, cz * uStrataScale,
+        side * 0.9 + vLayer * 7.0 + uTime * uSpeed * 0.55)));
+    density *= mix(1.0 - uStrata, 1.0, strata);
+    if (density < 0.018) discard;
+
+    vec3 color = mix(uMid, uBody, smoothstep(0.12, 0.62, density));
+    color = mix(color, uHot, smoothstep(0.82, 1.0, density) * 0.10);
+    // 只用冷白灰；红色不参与雾幕。存在感来自遮挡，不来自自发光。
+    gl_FragColor = vec4(color * uIntensity,
+      clamp(density * uOpacity, 0.0, 0.88) * uFade);
+  }
+`;
+
+export const createVeilMaterial = (pal = "mist", o = {}) => mk(pal, VEIL_V, VEIL_F, {
+  uReach: { value: o.reach ?? 4.8 },
+  uHeight: { value: o.height ?? 1.2 },
+  uWidth: { value: o.width ?? 0.9 },
+  uLift: { value: o.lift ?? 1.6 },
+  uLayers: { value: o.layers ?? 20 },
+  uTurbulence: { value: o.turbulence ?? 0.52 },
+  uSpeed: { value: o.speed ?? 0.35 },
+  uGrowEnd: { value: o.growEnd ?? 0.46 },
+  uFadeStart: { value: o.fadeStart ?? 0.72 },
+  uLayerSpread: { value: o.layerSpread ?? 1.0 },
+  uErosion: { value: o.erosion ?? 0.22 },
+  uErodeScale: { value: o.erodeScale ?? 4.2 },
+  uStrata: { value: o.strata ?? 0.26 },
+  uStrataScale: { value: o.strataScale ?? 10.0 },
+  uOpacity: { value: o.opacity ?? 0.72 },
+}, { normal: true });
 
 const SHELL_V = /* glsl */ `
   uniform float uTime, u, uSeed, uRadius, uDisplace;

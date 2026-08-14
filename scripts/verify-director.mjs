@@ -264,15 +264,16 @@ console.log("\n[招式专属分镜]");
   advance(a, 0.4);
   const camA = makeCamera();
   a.begin(a.press(), camA, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 4 });
-  check("咬击用 springBite 镜头", a.cinema.lastShot === "springBite",
-    `${a.cinema.lastShot}`);
+  check("咬击只保留战斗相机的第一次突刺镜头", !a.cinema.playing,
+    a.cinema.lastShot ?? "follow");
 
   // 别的招式退回通用镜头
   const b = new Director();
   b.openWindow(MOVES.sweep, 0.5);
   advance(b, 0.4);
   b.begin(b.press(), makeCamera(), { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 4 });
-  check("横扫退回通用 brush", b.cinema.lastShot === "brush", `${b.cinema.lastShot}`);
+  check("横扫判定也不再补拍敌我同框", !b.cinema.playing,
+    b.cinema.lastShot ?? "follow");
 
   /* good 档**不吃**招式专属镜头 —— 那一档要的正是"什么都没切"。
      两档必须看起来不一样，否则判定分档没有意义。 */
@@ -289,6 +290,71 @@ console.log("\n[招式专属分镜]");
     d.openWindow(MOVES.bite, 0.5);
     return d.label.includes("bite") && !d.label.includes("object");
   })());
+}
+
+/* ══════════════ 十、事件分镜（只保留入场） ══════════════ */
+console.log("\n[事件分镜]");
+{
+  const { EVENT_SHOTS } = await import("../src/director.js");
+  const { MOVES: MOVESB } = await import("../src/boss.js");
+  const P = { x: 0, y: 0, z: 0 };
+  const B = { x: 0, y: 0, z: 5 };
+
+  check("只保留入场事件镜头",
+    Boolean(EVENT_SHOTS.spawn?.shot) && !EVENT_SHOTS.kill,
+    `${EVENT_SHOTS.spawn?.shot} / kill=${EVENT_SHOTS.kill?.shot ?? "none"}`);
+  /* 入场不该慢放 —— 那一眼要的是压迫感（一个大东西站起来），
+     不是特写。慢下来反而像在展示模型。 */
+  check("入场不慢放", EVENT_SHOTS.spawn.slow === 1, `×${EVENT_SHOTS.spawn.slow}`);
+
+  const a = new Director();
+  const okSpawn = a.playEvent("spawn", makeCamera(), P, B);
+  check("入场演出起得来", okSpawn === true);
+  check("入场用 lowAngle", a.cinema.lastShot === "lowAngle", `${a.cinema.lastShot}`);
+  check("事件演出接管镜头", a.ownsCamera === true);
+  check("入场期间时间不慢", Math.abs(a.timeScale - 1) < 1e-6, `×${a.timeScale}`);
+  /* 事件演出期间窗口必须关掉：入场镜头里 Boss 还没起手。 */
+  check("事件演出关掉窗口", a.windowOpen === false);
+
+  /* ── 不抢玩家挣来的演出 ──
+   * 判定演出是玩家按对了才有的奖励，凭什么被系统的入场镜头抢掉。 */
+  const b = new Director();
+  b.openWindow(MOVESB.slam, 0.5);
+  advance(b, 0.4);
+  b.begin(b.press(), makeCamera(), P, B);
+  const before = b.cinema.lastShot;
+  const stolen = b.playEvent("spawn", makeCamera(), P, B);
+  check("入场不打断正在放的判定演出", stolen === false && b.cinema.lastShot === before,
+    `${before} → ${b.cinema.lastShot}`);
+
+  /* 战斗结束不再允许事件系统追加一个击杀展示镜头。 */
+  const c = new Director();
+  c.openWindow(MOVESB.slam, 0.5);
+  advance(c, 0.4);
+  c.begin(c.press(), makeCamera(), P, B);
+  const beforeKill = c.cinema.lastShot;
+  const killed = c.playEvent("kill", makeCamera(), P, B);
+  check("击杀不会追加敌我展示镜头",
+    killed === false && c.cinema.lastShot === beforeKill,
+    `${beforeKill} → ${c.cinema.lastShot}`);
+
+  /* 冲锋逼近由 FollowCamera 按真实位移连续拍摄；判定成功后不能再追加 crash，
+     否则第一次正常突刺后又会出现一次突兀的敌我展示。 */
+  const d = new Director();
+  d.openWindow(MOVESB.charge, 0.5);
+  advance(d, 0.4);
+  d.begin(d.press(), makeCamera(), P, B);
+  check("冲锋判定不再追加 crash 镜头", !d.cinema.playing,
+    d.cinema.lastShot ?? "follow");
+
+  // 事件演出放完要能干净收场
+  const e = new Director();
+  e.playEvent("spawn", makeCamera(), P, B);
+  advance(e, e.duration + 0.2, makeCamera());
+  check("事件演出结束后复位", e.playing === false && e.timeScale === 1,
+    `playing=${e.playing} ×${e.timeScale}`);
+  check("未知事件名不炸", e.playEvent("nope", makeCamera(), P, B) === false);
+  check("没有相机时不起演出", e.playEvent("spawn", null, P, B) === false);
 }
 
 const bad = results.filter((r) => !r.ok);

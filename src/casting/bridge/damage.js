@@ -2,278 +2,369 @@ import * as THREE from "three";
 import { AbilityPhase } from "../linear/abilities/Ability.js";
 import { CastShape } from "../linear/config/settings.js";
 import { skillById } from "./skills.js";
+import { addStatusStack, clearStatusStack, forceDirection } from "../../combat-status.js";
 
 /**
- * 把上游纯视觉的技能接到当前的敌人伤害上。
+ * 视觉技能 → 玩法判定桥。
  *
- * ── 分工 ──
- * 上游的 Ability 只知道自己推进到哪、处在哪个阶段；它不认识敌人，也不该认识。
- * 这一层每帧读它的 `position` / `u` / `phase`，翻译成 EnemyField 的三种查询。
- * 伤害数值、祝福倍率、顿帧和震屏全部留在这一侧 —— 升级上游代码时玩法不受影响。
- *
- * ── 伤害量从哪来 ──
- * **不新开一张数值表。** 上游 settings 里的 `range` / `speed` / `cooldown`
- * 已经表达了「这一发多远、多快、多贵」，冷却长的就该疼。所以伤害由冷却推导：
- * 一个 1.6s 冷却的大招（Nova Beam / Glacial Crown）自然比 0.4s 的冰枪疼。
- * 这条规矩和 enemy.js 的 hitSpecFor 是同一个思路 —— 从已有的数推导，
- * 避免出现两份互相漂移的真相。
- *
- * ── 为什么区分瞬发和持续 ──
- * 冰枪、雷矛、陨石是「推进到哪打到哪」，一个敌人整段只该吃一次。
- * 光束、雷网、冰冠是**站着的场**，站在里面就该持续掉血，所以按固定 tick 走。
- * 判定层的 castId 去重保证了这两种都和帧率无关（见 verify-casting-damage）。
+ * 每个技能的伤害与机制来自 skills.js 上的 gameplay；本文件只负责按能力进度
+ * 选择线段/区域/曲线，并将状态与力施加给本帧真实命中的目标。
  */
-
-/** 每个技能的判定形状与手感参数。缺省值走 DEFAULT。 */
-const DAMAGE_SPEC = {
-  // ── Linear：沿线推进 ──
-  ice: { kind: "segment", radius: 1.6, shake: 0.5, stop: 0.05 },
-  thunder: { kind: "segment", radius: 1.0, shake: 0.45, stop: 0.04 },
-  meteor: { kind: "segment", radius: 2.0, shake: 0.8, stop: 0.07 },
-  // 光束落点烧 1.15 秒 —— 走完之后在终点持续结算
-  beam: { kind: "segment", radius: 1.1, shake: 0.7, stop: 0.06, hold: { radius: 2.2, tick: 0.25 } },
-
-  // ── Linear：区域 ──
-  snare: { kind: "zone", shake: 0.55, stop: 0.05, tick: 0.4 },
-  glacier: { kind: "zone", shake: 0.75, stop: 0.06, tick: 0.5 },
-
-  // ── Avatar：沿曲线扫掠 ──
-  fire: { kind: "curve", radius: 1.5, shake: 0.5, stop: 0.05 },
-  water: { kind: "curve", radius: 1.5, shake: 0.45, stop: 0.05 },
-  earth: { kind: "curve", radius: 1.8, shake: 0.7, stop: 0.06 },
-  wind: { kind: "curve", radius: 1.6, shake: 0.45, stop: 0.04 },
-
-  /* ── 自研四条（src/forge/）──
-   * 判定形状复用同一套 kind，所以这四条不需要任何新代码路径。
-   * 唯一的新东西是 `selfCentered` 和 `growing`，两者都对应一个**别处没有**
-   * 的玩法：打自己周围、以及范围随时间变化。 */
-  /* 崩山：砸在落点，向外推的锋面，扫过一次就够 —— 不给 tick。
-     不再是 selfCentered：它现在是投掷型的，圆心在瞄准的落点上。 */
-  shock: { kind: "zone", shake: 0.7, stop: 0.06, growing: true },
-  // 贯：沿线扫。半径比冰枪(1.6)细 —— 它是"一根矛"不是"一堵墙"
-  pierce: { kind: "segment", radius: 1.15, shake: 0.5, stop: 0.05 },
-  // 烬：站在火里持续掉血。tick 0.42 比冰冠(0.5)稍快，因为单次伤害更低
-  ember: { kind: "zone", shake: 0.45, stop: 0.04, tick: 0.42 },
-  /* 卷：两段式。growing 让判定跟着 waveRadius 走 —— 吸的时候范围收缩、
-     炸的时候外扩，和视觉里流线的方向一致。tick 给 0：castId 去重保证
-     每个敌人只吃一次，否则"吸+炸"会变成两段伤害叠在一起。 */
-  rend: { kind: "zone", shake: 0.75, stop: 0.07, selfCentered: true, growing: true },
-};
-
-const DEFAULT = { kind: "segment", radius: 1.4, shake: 0.4, stop: 0.04, tick: 0 };
-
-/**
- * 伤害 = 基准 + 冷却带来的加成。
- * 冷却 0.4s 的冰枪 ≈ 12，1.6s 的光束 ≈ 26 —— 和近战重击（约 18）同一量级，
- * 但大招更疼，符合「冷却就是价格」的直觉。
- */
-function damageFor(skill) {
-  const cooldown = skill?.cooldown ?? 0.8;
-  return 9 + cooldown * 10.5;
-}
 
 const _from = new THREE.Vector3();
 const _to = new THREE.Vector3();
+const _direction = new THREE.Vector3();
 
-/**
- * 一次施法的判定状态。技能活着的时候每帧被 tick 一次。
- */
+function statusesFor(spec, target, first) {
+  const bossTuned = Boolean(target?.spec && spec.bossStatuses);
+  const list = bossTuned ? spec.bossStatuses : spec.statuses;
+  return [
+    ...(first ? spec.firstStatuses ?? [] : []),
+    ...(list ?? []).map((status) => bossTuned ? { ...status, bossTuned: true } : status),
+  ];
+}
+
+function statusForCast(raw, skillId, power) {
+  const status = { ...raw, sourceSkill: skillId };
+  if (status.dps != null) status.dps *= power;
+  return status;
+}
+
+function applyStatuses(target, statuses, skillId, power) {
+  for (const raw of statuses) target.applyStatus?.(statusForCast(raw, skillId, power));
+}
+
 class ActiveCast {
-  constructor({ ability, skill, castId, origin, direction, distance, points, pointCount }) {
+  constructor({ ability, skill, castId, origin, direction, distance, points, pointCount, host }) {
     this.ability = ability;
     this.skill = skill;
     this.castId = castId;
-    this.spec = { ...DEFAULT, ...(DAMAGE_SPEC[skill?.id] ?? {}) };
-    this.damage = damageFor(skill);
+    this.spec = skill?.gameplay;
+    this.host = host;
+    if (!this.spec) throw new Error(`技能 ${skill?.id ?? "?"} 缺少 gameplay 规格`);
 
     this.origin = origin ? origin.clone() : new THREE.Vector3();
-    this.direction = direction ? direction.clone() : new THREE.Vector3(0, 0, 1);
+    this.direction = direction ? direction.clone().setY(0).normalize() : new THREE.Vector3(0, 0, 1);
     this.distance = distance ?? 0;
+    this.points = points ? points.slice(0, pointCount).map((p) => p.clone()) : null;
+    this.pointCount = this.points?.length ?? 0;
 
-    /* 曲线技能：把折线**拷一份**。玩家画完就会重画，
-       PathDrawer 的 resampled 是复用缓冲区，直接引用会在下一次绘制时被改写。 */
-    this.points = null;
-    this.pointCount = 0;
-    if (points && pointCount > 1) {
-      this.points = [];
-      for (let i = 0; i < pointCount; i += 1) this.points.push(points[i].clone());
-      this.pointCount = pointCount;
-    }
-
-    /** 线段技能已经结算到线上的哪一点（0..1），只往前推进 */
     this.swept = 0;
+    this.lastU = 0;
     this.totalHits = 0;
     this.totalKills = 0;
     this.done = false;
+    this.started = false;
+    this.finishApplied = false;
+    this.firstHit = new Set();
+    this.chainStarted = false;
+    this.stackTargets = new Set();
+    this.hitTicks = new Map();
+    this.power = 1;
+    this.reach = 0;
+    this.refunded = false;
   }
 
-  /**
-   * 判定是否该停手。
-   *
-   * ── 不能只看 phase === DONE ──
-   * 上游 AbilityManager 收尾时调的是 `destroy()`，它把 phase 设回 **IDLE**
-   * 并把对象**还给池子**，`DONE` 只在被回收前的那一瞬存在，几乎抓不到。
-   * 只判 DONE 的话判定永远不回收，区域技能会在效果消失后继续掉血。
-   * `isActive` 恰好就是「不是 IDLE 也不是 DONE」，用它。
-   *
-   * ── 还要认 castId ──
-   * 池子会把同一个实例发给下一次施法。那时 phase 又变回 TRAVEL，
-   * 光看 isActive 会让旧判定搭上新技能的车，凭空多打一轮伤害。
-   * 施法时写在 ability 上的 castId 是唯一能区分「还是不是我那一发」的凭据。
-   */
   get finished() {
     if (this.done || !this.ability) return true;
-    if (this.ability.castId !== this.castId) return true;   // 已被池子转手
+    if (this.ability.castId !== this.castId) return true;
     return !this.ability.isActive;
   }
 
-  /**
-   * 推进一帧判定。
-   * @returns {{hits:number, kills:number}} 这一帧新造成的命中
-   */
-  tick(enemies, now, powerScale, reachBonus) {
-    if (this.finished) return { hits: 0, kills: 0 };
-    const ability = this.ability;
-    const phase = ability.phase;
+  #center(ability) {
+    if (this.spec.selfCentered || this.skill.selfCentered || this.spec.kind === "buff") {
+      return this.host.getPlayerPosition?.() ?? this.origin;
+    }
+    return _to.copy(this.origin).addScaledVector(this.direction, this.distance);
+  }
+
+  #damage(base) {
+    return Math.max(0, Number(base) || 0) * this.power;
+  }
+
+  #radius(base) {
+    return Math.max(0, (Number(base) || 0) + this.reach);
+  }
+
+  #canHit(target) {
+    return !this.spec.maxTicks || (this.hitTicks.get(target) ?? 0) < this.spec.maxTicks;
+  }
+
+  #query(enemies, ability, phase, now) {
     const spec = this.spec;
-    const damage = this.damage * powerScale;
+    const common = {
+      damage: this.#damage(spec.damage),
+      poise: spec.poise,
+      castId: this.castId,
+      tick: spec.tick ?? 0,
+      now,
+      skillId: this.skill.id,
+      damageKind: spec.statuses?.some((s) => s.kind === "shock") ? "shock" : "",
+      allowTarget: spec.maxTicks ? (target) => this.#canHit(target) : null,
+    };
+
+    if (spec.kind === "buff") {
+      if (this.started) return { hits: 0, kills: 0, targets: [] };
+      this.started = true;
+      if (spec.playerBuff?.invuln) this.host.grantInvuln?.(spec.playerBuff.invuln);
+      const center = this.#center(ability);
+      return enemies.strikeZone(center, {
+        ...common,
+        radius: this.#radius(spec.shockwave?.radius),
+        damage: this.#damage(spec.damage),
+        pass: "shockwave",
+      });
+    }
 
     if (spec.kind === "zone") {
-      /* 圆心在哪：
-         - 常规区域技能打**落点**（线的远端），travel 阶段还在飞，不结算
-         - selfCentered 的打**施法者周围**，从第一帧就该生效 —— 它们是解围技，
-           等"飞到"再结算的话，被围住的那一刻恰好什么都不会发生
-
-         用它们的是崩山和卷 —— 两个都打施法者周围。 */
-      if (spec.selfCentered) {
-        _to.copy(this.origin);
-      } else {
-        if (phase === AbilityPhase.TRAVEL) return { hits: 0, kills: 0 };
-        _to.copy(this.origin).addScaledVector(this.direction, this.distance);
+      if (!spec.selfCentered && !this.skill.selfCentered && phase === AbilityPhase.TRAVEL) {
+        return { hits: 0, kills: 0, targets: [] };
       }
-      /* 半径：growing 的技能读能力自己当前的波前半径，其余用固定值。
-         `waveRadius` 是能力类算的，和视觉共用同一条 sqrt 曲线 ——
-         判定自己再算一遍的话，两条曲线迟早漂移，表现为"看着打到了但没掉血"。 */
-      const base = spec.growing && typeof ability.waveRadius === "number"
+      const center = this.#center(ability);
+      const radius = this.#radius(spec.growing && typeof ability.waveRadius === "number"
         ? ability.waveRadius
-        : (this.skill?.zoneRadius ?? 4);
-      return this.#tally(enemies.strikeZone(_to, {
-        radius: base + reachBonus, damage, castId: this.castId, tick: spec.tick, now,
-      }));
+        : (this.skill.zoneRadius || spec.radius || 4));
+      const first = !this.started;
+      this.started = true;
+      const result = enemies.strikeZone(center, {
+        ...common,
+        radius,
+        damage: first && spec.initialDamage != null ? this.#damage(spec.initialDamage) : common.damage,
+        castId: first && spec.initialDamage != null ? `${this.castId}:initial` : this.castId,
+        pass: first ? "initial" : "tick",
+      });
+      return result;
     }
 
     if (spec.kind === "curve") {
-      if (!this.points) return { hits: 0, kills: 0 };
-      /* 只扫「头部已经走过」的那一段。整条一次性结算的话，玩家画完的瞬间
-         全场就掉血了，而效果还在起点 —— 视觉和判定对不上是最劝退的一类 bug。 */
-      const reach = Math.max(2, Math.ceil(ability.u * this.pointCount));
-      return this.#tally(enemies.strikeCurve(this.points, reach, {
-        radius: spec.radius + reachBonus, damage, castId: this.castId, now,
-      }));
+      if (!this.points) return { hits: 0, kills: 0, targets: [] };
+      const reach = Math.max(2, Math.ceil((ability.u ?? 0) * this.pointCount));
+      return enemies.strikeCurve(this.points, reach, {
+        ...common,
+        radius: this.#radius(spec.radius ?? 1.4),
+        pass: "curve",
+      });
     }
 
-    // ── 线段：只结算「上次到这次之间新推进的那一段」 ──
+    // 直线推进；环刃在后半程重置一次去重表，允许回程再命中。
     const u = phase === AbilityPhase.TRAVEL ? ability.u : 1;
-    let result = { hits: 0, kills: 0 };
-    if (u > this.swept) {
-      _from.copy(this.origin).addScaledVector(this.direction, this.distance * this.swept);
-      _to.copy(this.origin).addScaledVector(this.direction, this.distance * u);
-      this.swept = u;
-      result = enemies.strikeSegment(_from, _to, {
-        radius: spec.radius + reachBonus, damage, castId: this.castId, now,
-      });
+    let fromU = this.swept;
+    let toU = u;
+    let pass = "out";
+    let damage = this.#damage(spec.damage);
+    let castId = this.castId;
+    if (spec.multiPass) {
+      const returning = u > 0.5;
+      const travelU = returning ? (1 - u) * 2 : u * 2;
+      if (returning && this.lastU <= 0.5) this.swept = 1;
+      fromU = this.swept;
+      toU = travelU;
+      pass = returning ? "return" : "out";
+      damage = returning ? this.#damage(spec.returnDamage ?? spec.damage) : damage;
+      castId = `${this.castId}:${pass}`;
+      if (returning) {
+        _from.copy(this.origin).addScaledVector(this.direction, this.distance * fromU);
+        _to.copy(this.origin).addScaledVector(this.direction, this.distance * toU);
+      }
     }
+    this.lastU = u;
 
-    /* 光束落地后在终点持续烧。这是它和其它线技能唯一的区别，
-       用一个可选的 hold 块表达，不给每个技能都加一堆字段。 */
-    if (spec.hold && phase !== AbilityPhase.TRAVEL) {
-      _to.copy(this.origin).addScaledVector(this.direction, this.distance);
-      const held = enemies.strikeZone(_to, {
-        radius: spec.hold.radius + reachBonus,
-        damage: damage * 0.45,
-        castId: `${this.castId}:hold`,
-        tick: spec.hold.tick,
-        now,
-      });
-      result = { hits: result.hits + held.hits, kills: result.kills + held.kills };
+    if (!spec.multiPass && toU <= this.swept) return { hits: 0, kills: 0, targets: [] };
+    if (spec.multiPass && Math.abs(toU - this.swept) < 1e-4) return { hits: 0, kills: 0, targets: [] };
+    if (!spec.multiPass || pass === "out") {
+      _from.copy(this.origin).addScaledVector(this.direction, this.distance * fromU);
+      _to.copy(this.origin).addScaledVector(this.direction, this.distance * toU);
     }
-
-    return this.#tally(result);
+    this.swept = toU;
+    return enemies.strikeSegment(_from, _to, {
+      ...common,
+      radius: this.#radius(spec.radius ?? 1.4),
+      damage,
+      castId,
+      pass,
+    });
   }
 
-  #tally(result) {
+  #applyResult(enemies, result) {
+    const spec = this.spec;
+    for (const hit of result.targets ?? []) {
+      const target = hit.target;
+      this.hitTicks.set(target, (this.hitTicks.get(target) ?? 0) + 1);
+      const first = !this.firstHit.has(target);
+      this.firstHit.add(target);
+      applyStatuses(target, statusesFor(spec, target, first), this.skill.id, this.power);
+
+      if (spec.stackStatus) {
+        const stackKey = `${this.castId}:${spec.stackStatus.kind}`;
+        this.stackTargets.add(target);
+        const stacks = addStatusStack(target, stackKey);
+        if (stacks >= spec.stackStatus.count) {
+          target.applyStatus?.({
+            kind: spec.stackStatus.kind,
+            duration: spec.stackStatus.duration,
+            sourceSkill: this.skill.id,
+          });
+          clearStatusStack(target, stackKey);
+        }
+      }
+
+      const force = hit.pass === "finish" && spec.finishForce ? spec.finishForce : spec.force;
+      if (force) {
+        const direction = force.kind === "direction" && hit.direction
+          ? hit.direction
+          : forceDirection(force.kind, target, this.origin, this.direction, hit.closest);
+        target.applyForce?.(direction, force.strength ?? 0);
+      }
+      if (spec.shockwave) {
+        const direction = forceDirection("away", target, this.#center(this.ability), this.direction);
+        target.applyForce?.(direction, spec.shockwave.force ?? 0);
+      }
+      if (spec.chain && !this.chainStarted) {
+        this.chainStarted = true;
+        const statuses = statusesFor(spec, target, false);
+        const chained = enemies.chainFrom(target, {
+          damage: this.#damage(spec.damage),
+          count: spec.chain.count,
+          radius: spec.chain.radius,
+          falloff: spec.chain.falloff,
+          exclude: (result.targets ?? []).map((entry) => entry.target),
+          skillId: this.skill.id,
+          damageKind: statuses.some((s) => s.kind === "shock") ? "shock" : "",
+          statuses: statuses.map((status) => statusForCast(status, this.skill.id, this.power)),
+        });
+        result.hits += chained.length;
+        result.kills += chained.filter((h) => h.killed).length;
+      }
+
+      if (hit.pass === "return" && spec.cooldownRefund && !this.refunded) {
+        this.refunded = true;
+        this.host.refundCooldown?.(this.skill.id, spec.cooldownRefund);
+      }
+    }
+    return result;
+  }
+
+  #finish(enemies, now) {
+    const spec = this.spec;
+    if (this.finishApplied || (spec.finishDamage == null && spec.centerDamage == null)) {
+      return { hits: 0, kills: 0, targets: [] };
+    }
+    this.finishApplied = true;
+    const center = this.#center(this.ability);
+    let result = { hits: 0, kills: 0, targets: [] };
+    if (spec.finishDamage != null) {
+      result = enemies.strikeZone(center, {
+        radius: this.#radius(this.skill.zoneRadius || spec.radius || 4),
+        damage: this.#damage(spec.finishDamage),
+        poise: Math.max(spec.poise ?? 0, 30),
+        castId: `${this.castId}:finish`, now, skillId: this.skill.id, pass: "finish",
+      });
+    }
+    if (spec.centerDamage != null) {
+      const centerResult = enemies.strikeZone(center, {
+        radius: this.#radius(spec.centerRadius ?? 1.5),
+        damage: this.#damage(spec.centerDamage),
+        poise: spec.poise,
+        castId: `${this.castId}:center`, now, skillId: this.skill.id, pass: "center",
+      });
+      result.hits += centerResult.hits;
+      result.kills += centerResult.kills;
+      result.targets.push(...centerResult.targets);
+    }
+    return this.#applyResult(enemies, result);
+  }
+
+  tick(enemies, now, { power = 1, reach = 0 } = {}) {
+    if (this.finished) return { hits: 0, kills: 0, targets: [] };
+    this.power = Math.max(0, Number(power) || 0);
+    this.reach = Math.max(0, Number(reach) || 0);
+    const ability = this.ability;
+    const phase = ability.phase;
+    let result = this.#query(enemies, ability, phase, now);
+    result = this.#applyResult(enemies, result);
+
+    if (!this.finishApplied && (ability.u ?? 0) >= 0.88) {
+      const finish = this.#finish(enemies, now);
+      result.hits += finish.hits;
+      result.kills += finish.kills;
+      result.targets.push(...finish.targets);
+    }
+
+    // Nova Beam 的终点余辉单独使用 hold castId，状态与主段互不串。
+    if (this.spec.hold && phase !== AbilityPhase.TRAVEL) {
+      const center = this.#center(ability);
+      const held = enemies.strikeZone(center, {
+        radius: this.#radius(this.spec.hold.radius),
+        damage: this.#damage(this.spec.hold.damage),
+        poise: this.spec.poise * 0.25,
+        castId: `${this.castId}:hold`, tick: this.spec.hold.tick, now,
+        skillId: this.skill.id, pass: "hold",
+      });
+      this.#applyResult(enemies, held);
+      result.hits += held.hits;
+      result.kills += held.kills;
+      result.targets.push(...held.targets);
+    }
+
     this.totalHits += result.hits;
     this.totalKills += result.kills;
     return result;
   }
 
-  /** 收尾：把去重记录还回去，免得 Map 跟着敌人一直留着 */
   release(enemies) {
-    enemies.releaseCast(this.castId);
-    if (this.spec.hold) enemies.releaseCast(`${this.castId}:hold`);
+    for (const suffix of ["", ":initial", ":finish", ":center", ":hold", ":out", ":return"]) {
+      enemies.releaseCast(`${this.castId}${suffix}`);
+    }
+    if (this.spec.stackStatus) {
+      const stackKey = `${this.castId}:${this.spec.stackStatus.kind}`;
+      for (const target of this.stackTargets) clearStatusStack(target, stackKey);
+    }
+    this.stackTargets.clear();
     this.done = true;
   }
 }
 
-/**
- * 导入技能的伤害桥。
- *
- * 用法：施法时 `register()`，每帧 `update()`，换房/败北时 `clear()`。
- * 它只吃 EnemyField 和一个回调，不认识角色、相机和 HUD。
- */
 export class CastingDamage {
-  /**
-   * @param enemies EnemyField
-   * @param onFeedback ({hits, kills, shake, stop, skill}) => void 演出层回调
-   */
-  constructor(enemies, onFeedback = null) {
+  constructor(enemies, onFeedback = null, host = {}) {
     this.enemies = enemies;
     this.onFeedback = onFeedback;
+    this.host = host;
     this.casts = [];
     this._seq = 0;
   }
 
-  /** 施法时登记一次判定。origin/direction/distance 走线与区域，points 走曲线。 */
   register({ ability, elementId, origin, direction, distance, points, pointCount }) {
     if (!ability) return null;
+    const skill = skillById(elementId);
+    if (!skill?.gameplay) throw new Error(`技能 ${elementId} 缺少 gameplay 规格`);
     const castId = `${elementId}#${this._seq += 1}`;
     ability.castId = castId;
     const cast = new ActiveCast({
-      ability,
-      skill: skillById(elementId),
-      castId,
-      origin,
-      direction,
-      distance,
-      points,
-      pointCount,
+      ability, skill, castId, origin, direction, distance, points, pointCount, host: this.host,
     });
     this.casts.push(cast);
     return cast;
   }
 
-  /**
-   * @param dt   秒（顿帧时为 0 —— 顿帧期间伤害也该停）
-   * @param now  场内累计时刻，持续伤害的 tick 用它
-   */
-  update(dt, now, { power = 1, reach = 0 } = {}) {
+  update(dt, now, modifiers = {}) {
     if (dt <= 0 || !this.enemies) return;
-
     for (let i = this.casts.length - 1; i >= 0; i -= 1) {
       const cast = this.casts[i];
-      const result = cast.tick(this.enemies, now, power, reach);
-
-      if (result.hits > 0 && this.onFeedback) {
-        this.onFeedback({
+      const perSkill = modifiers.forSkill?.(cast.skill.id) ?? null;
+      const result = cast.tick(this.enemies, now, perSkill ? {
+        power: (modifiers.power ?? 1) * (perSkill.power ?? 1),
+        reach: (modifiers.reach ?? 0) + (perSkill.reach ?? 0),
+      } : modifiers);
+      if (result.hits > 0) {
+        this.onFeedback?.({
           hits: result.hits,
           kills: result.kills,
-          shake: cast.spec.shake,
-          stop: cast.spec.stop,
+          shake: cast.spec.shake ?? 0.4,
+          stop: cast.spec.stop ?? 0.04,
           skill: cast.skill,
           castId: cast.castId,
         });
       }
-
       if (cast.finished) {
         cast.release(this.enemies);
         this.casts.splice(i, 1);
@@ -281,7 +372,6 @@ export class CastingDamage {
     }
   }
 
-  /** 换房、败北、清场：所有在飞的判定立刻作废 */
   clear() {
     for (const cast of this.casts) cast.release(this.enemies);
     this.casts.length = 0;
@@ -292,4 +382,4 @@ export class CastingDamage {
   }
 }
 
-export { DAMAGE_SPEC, damageFor, CastShape };
+export { CastShape };

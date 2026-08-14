@@ -120,6 +120,12 @@ export const MATERIALS = {
     body: "#eae4dd", dark: "#a9bec6", seam: "#ffffff", hot: "#d4564a", floor: 0.18,
   },
 
+  /** 水：不是冰的换色。表面纹理持续迁移，白沫只出现在波峰与掠射边。 */
+  water: {
+    surface: "water", roughness: 0.10, metalness: 0.0, translucent: true,
+    body: "#e5f1f2", dark: "#7fa5ad", seam: "#ffffff", hot: "#d8fbff", floor: 0.07,
+  },
+
   /** 骨：骨刺、牙。半透、龟裂、边缘薄。 */
   bone: {
     surface: "bone", roughness: 0.72, metalness: 0.0, translucent: true,

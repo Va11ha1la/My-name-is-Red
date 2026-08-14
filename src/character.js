@@ -197,6 +197,20 @@ export class Character {
     this.blend = 0;
   }
 
+  /**
+   * 关卡建立镜头里的纯动画步行。位置由 LevelArrival 的精确步线驱动，这里只负责
+   * walk 混合、朝向与程序化叠加，避免用普通输入控制器再次积分位置造成滑步。
+   */
+  updateCinematicWalk(dt) {
+    this.root.rotation.y = this.yaw + this.modelYawOffset;
+    this.animator.setLocomotionRate(1);
+    this.animator.setLocomotion(0.5);
+    this.animator.update(dt);
+    if (this.overlay) this.overlay(this.bones, { dt, speed: WALK_SPEED, blend: 0.5 });
+    this.speed = WALK_SPEED;
+    this.blend = 0.5;
+  }
+
   update(dt, cameraYaw) {
     // 根位移期间不接受移动输入 —— 否则推摇杆会和冲刺叠加成瞬移
     if (this.rootMotionActive) {
@@ -220,9 +234,13 @@ export class Character {
       this._desired.set(x, 0, z).normalize();
     }
 
-    const topSpeed = (this.intent.run ? RUN_SPEED : WALK_SPEED) * this.speedScale;
+    const walkSpeed = WALK_SPEED * this.speedScale;
+    const runSpeed = RUN_SPEED * this.speedScale;
+    const topSpeed = this.intent.run ? runSpeed : walkSpeed;
     const target = this._desired.clone().multiplyScalar(topSpeed * mag);
-    const rate = mag > 1e-3 ? ACCEL : DECEL;
+    /* 最高速度提高后同步增强起步/刹停，否则只是终极速度变快，前几步仍显得拖。 */
+    const responseScale = Math.max(1, this.speedScale);
+    const rate = (mag > 1e-3 ? ACCEL : DECEL) * responseScale;
     this.velocity.x += (target.x - this.velocity.x) * Math.min(1, rate * dt);
     this.velocity.z += (target.z - this.velocity.z) * Math.min(1, rate * dt);
 
@@ -235,10 +253,12 @@ export class Character {
     }
     this.root.rotation.y = this.yaw + this.modelYawOffset;
 
-    // 速度 → locomotion 混合。WALK_SPEED 落在 0.5，RUN_SPEED 落在 1.0
+    // 速度 → locomotion 混合。倍率后的 walk/run 上限仍分别落在 0.5 / 1.0。
     let blend;
-    if (speed <= WALK_SPEED) blend = (speed / WALK_SPEED) * 0.5;
-    else blend = 0.5 + Math.min(1, (speed - WALK_SPEED) / (RUN_SPEED - WALK_SPEED)) * 0.5;
+    if (speed <= walkSpeed) blend = (speed / walkSpeed) * 0.5;
+    else blend = 0.5 + Math.min(1, (speed - walkSpeed) / (runSpeed - walkSpeed)) * 0.5;
+    /* 位移和步频使用同一倍率，提速后脚步不会在地面上滑。 */
+    this.animator.setLocomotionRate(this.speedScale);
     this.animator.setLocomotion(blend);
 
     this.animator.update(dt);

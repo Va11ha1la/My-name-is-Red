@@ -232,6 +232,7 @@ export function createScaleRowGeometry({
  * ══════════════════════════════════════════════════════════════════════ */
 export function createScrollGeometry({
   turns = 1.6, steps = 72, width = 1.4, r0 = 1.0, r1 = 0.12, seed = 1,
+  planar = false,
 } = {}) {
   const S = Math.max(8, Math.round(steps));
   const pos = [];
@@ -243,6 +244,12 @@ export function createScrollGeometry({
     const w = width * (1 - t * 0.55) * 0.5;
     const lean = t * 0.6;
     const wob = (hash11(seed + t * 17) - 0.5) * 0.06;
+    if (planar) {
+      // 月牙卷面：宽度沿曲线所在平面展开，正面能读出一整块浪/冰面。
+      // 旧版宽度沿 Y 展开，竖起来后只剩几条侧边，容易读成传送门。
+      const rr = Math.max(0.02, r + side * w);
+      return [Math.cos(a) * rr, lean * 0.16 + wob, Math.sin(a) * rr];
+    }
     return [
       Math.cos(a) * r,
       side * w + lean + wob,

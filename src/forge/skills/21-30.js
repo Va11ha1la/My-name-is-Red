@@ -15,7 +15,7 @@
 import { Vector3, Quaternion } from "three";
 import {
   createTorusGeometry, createHelixGeometry, createClusterGeometry,
-  createLinkGeometry, createPetalCrownGeometry, createSliverGeometry,
+  createLinkGeometry, createPetalCrownGeometry,
 } from "../shapes.js";
 import {
   createRingGeometry, createStrandGeometry, createDiscGeometry,
@@ -47,8 +47,9 @@ const _q2 = new Quaternion();
  * 它不是：不能有球。整个技能只有环和屑。
  * ══════════════════════════════════════════════════════════════════════ */
 export const jadeOrbit = {
-  id: "orbit", label: "玉衡", duration: 2.2, palette: "bone",
-  aim: { shape: "zone", range: 3, radius: 2.8 },
+  // 整体速度降到 50%：三环旋转、聚拢与终爆都按原节奏拉长一倍。
+  id: "orbit", label: "玉衡", duration: 4.4, palette: "bone",
+  aim: { shape: "zone", range: 20, radius: 2.8 },
 
   build(a) {
     /* 三个环各自一个 mesh：它们的**转轴不同**，
@@ -62,21 +63,6 @@ export const jadeOrbit = {
         }), 1), a.ringMat);
       a.rings.push({ mesh, axis: i, speed: 1.4 + i * 0.55 });
     }
-
-    // 玉屑：残留层。破片不是碎块 —— 玉碎是**片状**的
-    a.shardMat = createSolidMaterial({ material: "jade", charged: 0.7, seed: 11 });
-    a.shards = a.pool(
-      [0, 1, 2].map((v) => withInstances(
-        createSliverGeometry({ seed: 21 + v * 7, corners: 5 + v, thick: 0.04 }), 7)),
-      a.shardMat, 21,
-      Array.from({ length: 21 }, (_, i) => ({
-        ang: (i / 21) * TAU + rand(0, 0.3),
-        rad: rand(0.6, 1.0),
-        h: rand(0.4, 2.0),
-        size: rand(0.18, 0.42),
-        spin: rand(-7, 7),
-        tilt: rand(0, Math.PI),
-      })));
 
     a.trace = createRingMaterial("bone", { reach: 2.8, thickness: 0.3, wobble: 0.04, grow: 1, lift: 0.05 });
     a.glow(createRingGeometry(96), a.trace);
@@ -99,15 +85,6 @@ export const jadeOrbit = {
     });
     setCharge(a.ringMat, 0.3 + gather * 0.7);
 
-    a.fill(a.shards, (d) => {
-      if (burst <= 0) return null;
-      const r = d.rad * (0.4 + burst * 3.0);
-      _v.set(Math.cos(d.ang) * r, 1.2 + d.h * burst - burst * burst * 1.4, Math.sin(d.ang) * r);
-      _ax.set(Math.cos(d.tilt), 0.6, Math.sin(d.tilt));
-      return { pos: _v, scale: d.size * (1 - burst * 0.35), spin: burst * d.spin * 5, axis: _ax };
-    });
-    setBirth(a.shardMat, 1 - seg(burst, 0, 0.3));
-
     a.trace.uniforms.u.value = t;
     a.dust.uniforms.u.value = burst;
   },
@@ -121,7 +98,7 @@ export const jadeOrbit = {
  * ══════════════════════════════════════════════════════════════════════ */
 export const soulChain = {
   id: "chain", label: "锁魂", duration: 2.5, palette: "iron",
-  aim: { shape: "zone", range: 11, radius: 2.0 },
+  aim: { shape: "zone", range: 20, radius: 2.0 },
   CHAINS: 4,
   LINKS: 9,
 
@@ -186,10 +163,15 @@ export const soulChain = {
  * ══════════════════════════════════════════════════════════════════════ */
 export const frostBloom = {
   id: "bloom", label: "冰莲", duration: 2.4, palette: "bone",
-  aim: { shape: "zone", range: 12, radius: 3.0 },
+  aim: { shape: "zone", range: 20, radius: 3.0 },
 
   build(a) {
     a.petalMat = createSolidMaterial({ material: "ice", charged: 0.2, seed: 19 });
+    const petalIce = a.petalMat.userData.forgeUniforms;
+    petalIce.uBody.value.set("#eef4f4");
+    petalIce.uDark.value.set("#9db8c1");
+    petalIce.uSeam.value.set("#ffffff");
+    petalIce.uHot.value.set("#dff8ff");
     /* 三层花瓣，层间**错开角度** —— 对齐的话读成一个多边形，
        错开才有"一层压一层"的花的结构。剪影层。 */
     a.crowns = [];
@@ -197,18 +179,24 @@ export const frostBloom = {
       const mesh = a.solid(withInstances(createPetalCrownGeometry({
         petals: 6 + i, seed: 23 + i * 7, lean: 0.55 - i * 0.15, len: 1, ribs: 3,
       }), 1), a.petalMat);
-      a.crowns.push({ mesh, scale: 1.4 - i * 0.35, delay: i * 0.09, roll: i * 0.4 });
+      a.crowns.push({ mesh, scale: 1.55 - i * 0.38, delay: i * 0.09, roll: i * 0.4 });
     }
 
     // 中心晶簇：照明层（出生闪光从内部发亮）
     a.coreMat = createSolidMaterial({ material: "ice", charged: 0.45, seed: 29 });
+    const coreIce = a.coreMat.userData.forgeUniforms;
+    coreIce.uBody.value.set("#f4f8f7");
+    coreIce.uDark.value.set("#91b7c3");
+    coreIce.uSeam.value.set("#ffffff");
+    coreIce.uHot.value.set("#ebfcff");
     a.core = a.solid(withInstances(createClusterGeometry({
       spikes: 9, sides: 5, seed: 31, spread: 0.5, minLen: 0.5,
     }), 1), a.coreMat);
 
-    a.frost = createDiscMaterial("bone", { radius: 3.0, mode: 2, fill: 0.6 });
+    // 霜圈与雾都用无红核心的 mist；红色只留在冰晶内部的细小出生闪光。
+    a.frost = createDiscMaterial("mist", { radius: 3.0, mode: 2, fill: 0.6 });
     a.glow(createDiscGeometry(96, 12), a.frost);
-    a.mist = createSpriteMaterial("bone", { mode: 1, count: 34, reach: 3.0, size: 0.22, rise: 2.0, shape: 0 });
+    a.mist = createSpriteMaterial("mist", { mode: 1, count: 34, reach: 3.0, size: 0.22, rise: 2.0, shape: 0 });
     a.glow(createSpriteGeometry(34), a.mist);
   },
 
@@ -220,7 +208,7 @@ export const frostBloom = {
       const e = o < 0.85 ? Math.pow(o / 0.85, 0.6) * 1.05 : 1.05 - (o - 0.85) / 0.15 * 0.05;
       mesh.visible = o > 0;
       _v.set(0, 0.06, 0);
-      _sc.setScalar(scale * e);
+      _sc.set(scale * e, scale * e * 1.16, scale * e);
       _q.setFromAxisAngle(_ax.set(0, 1, 0), roll);
       a.place(mesh, _v, _sc, _q);
     });
@@ -228,8 +216,9 @@ export const frostBloom = {
 
     const up = seg(t, 0.28, 0.62);
     a.core.visible = up > 0;
-    _v.set(0, 0.1, 0);
-    _sc.setScalar(0.9 * Math.pow(up, 0.55));
+    _v.set(0, 0.14, 0);
+    const coreScale = Math.pow(up, 0.55);
+    _sc.set(0.78 * coreScale, 1.34 * coreScale, 0.78 * coreScale);
     a.place(a.core, _v, _sc);
     setBirth(a.coreMat, 1 - up);
 
@@ -246,7 +235,7 @@ export const frostBloom = {
  * ══════════════════════════════════════════════════════════════════════ */
 export const deadwood = {
   id: "wood", label: "枯枝", duration: 2.2, palette: "bone",
-  aim: { shape: "zone", range: 12, radius: 3.2 },
+  aim: { shape: "zone", range: 20, radius: 3.2 },
 
   build(a) {
     /* 主枝用螺旋管：枝条是**扭的**，直的读成柱子。
@@ -319,8 +308,9 @@ export const deadwood = {
  * 签名：**去而复返**。单程的读成飞镖，回旋才是环刃。
  * ══════════════════════════════════════════════════════════════════════ */
 export const ringBlade = {
-  id: "blade", label: "环刃", duration: 1.8, palette: "iron",
-  aim: { shape: "line", range: 16 },
+  // 整体速度降到 50%：去程、回程、自转与切痕演出同步拉长一倍。
+  id: "blade", label: "环刃", duration: 3.6, palette: "iron",
+  aim: { shape: "line", range: 20 },
 
   build(a) {
     /* floor 拉到 0.42：环刃是**镂空**的，中间没有像素，
@@ -340,6 +330,8 @@ export const ringBlade = {
     a.sparkMesh = a.glow(createSpriteGeometry(28), a.spark);
     a.cut = createRingMaterial("iron", { reach: 2.0, thickness: 0.35, grow: 0.45, lift: 1.1 });
     a.cutMesh = a.glow(createRingGeometry(96), a.cut);
+    // 命中切痕也和刀轮同向：竖在 YZ 面，而不是平铺在地上。
+    a.cutMesh.rotation.z = Math.PI / 2;
   },
 
   animate(a, t) {
@@ -352,10 +344,12 @@ export const ringBlade = {
     /* 0.75 太小 —— 实拍里环刃只有几十像素，读不出带齿的边。
        环刃是"一个飞过来的大圆盘"，直径要接近人的身高才有威胁感。 */
     _sc.setScalar(1.45);
-    // 立起来（绕 X 转 90°）+ 沿自身轴高速自转
-    _q.setFromAxisAngle(_ax.set(1, 0, 0), Math.PI / 2);
-    _q2.setFromAxisAngle(_ax.set(0, 1, 0), t * 40);
-    a.place(a.blade, _v, _sc, _q.multiply(_q2));
+    /* 像车轮一样前进：原始环面在 XZ 平面，绕 Z 轴立到 YZ 平面，
+       于是前进方向 +Z 落在刀环自己的平面内。再绕局部 X 轴滚动。
+       旧版绕 X 立到 XY 平面，法线正对 +Z，等于把圆盘侧着推出去。 */
+    _q.setFromAxisAngle(_ax.set(0, 0, 1), Math.PI / 2);
+    _q2.setFromAxisAngle(_ax.set(1, 0, 0), -t * 40);
+    a.place(a.blade, _v, _sc, _q2.multiply(_q));
     setCharge(a.bladeMat, 0.5 + go * 0.45);
 
     a.trailMesh.position.copy(_v);

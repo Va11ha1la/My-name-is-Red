@@ -107,16 +107,36 @@ export function findWall(colliders, position, facing, { reach = 1.25, maxFaceAng
   return { collider: best.collider, normal, tangent, surface };
 }
 
-const RUN_TIME = 1.15;        // 最长贴墙时间（秒）。再长会从"帅"变成"挂在墙上"
-const RUN_SPEED = 8.2;        // 沿墙速度（m/s），比地面疾跑（5.4）明显快
-const STANDOFF = 0.28;        // 脚底到墙面的距离（米）
-const RISE = 1.35;            // 贴墙时抬升到的高度（米）
-const RISE_TIME = 0.22;
-const DROP_TIME = 0.22;       // 脱离后降回地面的时间
-const ROLL_ANGLE = 1.36;      // 滚转 ≈78°，脚朝墙
+/**
+ * 手感常量。**导出**是因为跑酷关要覆盖其中若干项（见下），而"改常量"和
+ * "复制一份 WallRunner"是两条路 —— 后者会让墙空间的推导出现第二份实现，
+ * 那正是这个工程翻过好几次车的地方（诊断脚本自己复制一套 FK）。
+ *
+ * 战斗关一个数都不许动：这些值是实拍调出来的，改了整套动作节奏就散了。
+ */
+export const WALLRUN_DEFAULTS = Object.freeze({
+  runTime: 1.15,        // 最长贴墙时间（秒）。再长会从"帅"变成"挂在墙上"
+  runSpeed: 8.2,        // 沿墙速度（m/s），比地面疾跑（5.4）明显快
+  standoff: 0.28,       // 脚底到墙面的距离（米）
+  rise: 1.35,           // 贴墙时抬升到的高度（米）
+  riseTime: 0.22,
+  dropTime: 0.22,       // 脱离后降回地面的时间
+  dropExponent: 1,      // 1 = 线性；跑酷可提高以让腾跃先滞空、末段再落地
+  exitLift: 0,          // 蹬离墙面时的额外上冲；战斗关保持原手感
+  rollAngle: 1.36,      // 滚转 ≈78°，脚朝墙
+  exitTurn: 0.45,       // 脱离时拐离墙的角度（rad，约 26°）
+});
 
 export class WallRunner {
-  constructor() {
+  /**
+   * @param tuning 覆盖 WALLRUN_DEFAULTS 的任意几项。不传 = 战斗关的手感。
+   *
+   * 跑酷关会拉长 run/drop 时间、提高沿墙速度、降低贴墙滚转，并给自然离墙
+   * 增加上冲；exitTurn 则归零，避免把自动前进角色送出走廊。战斗关仍完整
+   * 使用上面的默认值。
+   */
+  constructor(tuning = {}) {
+    this.tuning = { ...WALLRUN_DEFAULTS, ...tuning };
     this.phase = "idle";      // 'idle' | 'run' | 'drop'
     this.time = 0;
     this.normal = new THREE.Vector3();
@@ -179,10 +199,10 @@ export class WallRunner {
     };
   }
 
-  /** 把角色贴到墙面外侧 STANDOFF 处（保持切线方向上的位置不变） */
+  /** 把角色贴到墙面外侧 standoff 处（保持切线方向上的位置不变） */
   #stick(character) {
     const s = colliderSurface(this.collider, character.position.x, character.position.z);
-    const push = STANDOFF - s.dist;
+    const push = this.tuning.standoff - s.dist;
     character.position.x += s.nx * push;
     character.position.z += s.nz * push;
     // 法线要跟着更新：绕圆柱跑时它每帧都在变
@@ -205,10 +225,10 @@ export class WallRunner {
 
     if (this.phase === "drop") {
       this.time += dt;
-      const t = Math.min(1, this.time / DROP_TIME);
-      this.lift = this.baseLift * (1 - t);
+      const t = Math.min(1, this.time / this.tuning.dropTime);
+      this.lift = this.baseLift * (1 - Math.pow(t, this.tuning.dropExponent));
       character.setRootLift(this.lift / character.modelScale);
-      character.setRoll(ROLL_ANGLE * this.side * (1 - t));
+      character.setRoll(this.tuning.rollAngle * this.side * (1 - t));
       if (t >= 1) {
         this.phase = "idle";
         character.setRoll(0);
@@ -220,21 +240,21 @@ export class WallRunner {
 
     this.time += dt;
     // 沿切线推进，再重新吸附（圆柱上这一步就变成了绕柱子的圆弧）
-    character.position.x += this.tangent.x * RUN_SPEED * dt;
-    character.position.z += this.tangent.z * RUN_SPEED * dt;
+    character.position.x += this.tangent.x * this.tuning.runSpeed * dt;
+    character.position.z += this.tangent.z * this.tuning.runSpeed * dt;
     const s = this.#stick(character);
     character.yaw = Math.atan2(this.tangent.x, this.tangent.z);
 
     // 抬升 + 滚转
-    const rise = Math.min(1, this.time / RISE_TIME);
-    this.lift = this.baseLift + (RISE - this.baseLift) * rise;
+    const rise = Math.min(1, this.time / this.tuning.riseTime);
+    this.lift = this.baseLift + (this.tuning.rise - this.baseLift) * rise;
     character.setRootLift(this.lift / character.modelScale);
-    character.setRoll(ROLL_ANGLE * this.side * rise);
+    character.setRoll(this.tuning.rollAngle * this.side * rise);
 
     /* 结束条件。跑完面的尽头也算 —— 盒子墙有限长，跑过头会挂在空气里。
      * 圆柱的 span 是 Infinity，所以只会因为超时结束。 */
     const overrun = Number.isFinite(s.span) && this.#pastEnd(character, s);
-    if (this.time >= RUN_TIME || overrun) return this.#leave(character);
+    if (this.time >= this.tuning.runTime || overrun) return this.#leave(character);
     return "run";
   }
 
@@ -254,9 +274,9 @@ export class WallRunner {
 
   /** 脱离墙面：朝向拐离墙 26°，进入 drop，调用方接翻滚 */
   #leave(character) {
-    const away = 0.45 * this.side;   // 约 26°，往离墙的一侧拐
+    const away = this.tuning.exitTurn * this.side;   // 约 26°，往离墙的一侧拐
     character.yaw = Math.atan2(this.tangent.x, this.tangent.z) - away;
-    this.baseLift = this.lift;
+    this.baseLift = this.lift + this.tuning.exitLift;
     this.phase = "drop";
     this.time = 0;
     return "exit";

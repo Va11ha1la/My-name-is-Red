@@ -4,6 +4,7 @@ import { settings as avatarSettings, ELEMENTS as AVATAR_ELEMENTS } from "../avat
 /* 自研技能的**定义**来自 forge，这里只补玩法字段（冷却、施法动作）。
    手写第二份的话，加技能要改两处、改射程要改两处，迟早漂移。 */
 import { SKILL_SPECS } from "../../forge/index.js";
+import { gameplayFor } from "./gameplay.js";
 
 /**
  * 上游的 castAnim（'cast1'…）→ 本项目 GLB 里的 clip 名（'ext_cast1'…）。
@@ -15,24 +16,42 @@ import { SKILL_SPECS } from "../../forge/index.js";
  */
 const clipOf = (castAnim) => `ext_${castAnim}`;
 
+/* 远程技能不能按投射物原始 demo 的 0.4~1.6s 连续倾泻。
+ * 这里是进入完整游戏后的玩法冷却：单体枪较短，范围/持续技较长。 */
+const LINEAR_COOLDOWN = Object.freeze({
+  ice: 1.8,
+  thunder: 2.4,
+  meteor: 3.2,
+  beam: 4.0,
+  snare: 3.5,
+  glacier: 4.2,
+});
+
+const AVATAR_COOLDOWN = Object.freeze({
+  fire: 3.0,
+  water: 3.2,
+  earth: 3.8,
+  wind: 2.8,
+});
+
 export const LINEAR_SKILLS = Object.freeze([
-  { id: "ice", label: "Frost Lance", family: "linear", shape: CastShape.LINE, animation: clipOf(linearSettings.ice.castAnim), range: linearSettings.ice.range, speed: linearSettings.ice.speed, cooldown: linearSettings.ice.cooldown },
-  { id: "thunder", label: "Storm Lance", family: "linear", shape: CastShape.LINE, animation: clipOf(linearSettings.thunder.castAnim), range: linearSettings.thunder.range, speed: linearSettings.thunder.speed, cooldown: linearSettings.thunder.cooldown },
-  { id: "meteor", label: "Cinder Fall", family: "linear", shape: CastShape.LINE, animation: clipOf(linearSettings.meteor.castAnim), range: linearSettings.meteor.range, speed: linearSettings.meteor.speed, cooldown: linearSettings.meteor.cooldown },
-  { id: "beam", label: "Nova Beam", family: "linear", shape: CastShape.LINE, animation: clipOf(linearSettings.beam.castAnim), range: linearSettings.beam.range, speed: linearSettings.beam.speed, cooldown: linearSettings.beam.cooldown },
-  { id: "snare", label: "Voltaic Snare", family: "linear", shape: CastShape.ZONE, animation: clipOf(linearSettings.snare.castAnim), range: linearSettings.snare.range, speed: linearSettings.snare.speed, cooldown: linearSettings.snare.cooldown, zoneRadius: linearSettings.snare.zoneRadius },
-  { id: "glacier", label: "Glacial Crown", family: "linear", shape: CastShape.ZONE, animation: clipOf(linearSettings.glacier.castAnim), range: linearSettings.glacier.range, speed: linearSettings.glacier.speed, cooldown: linearSettings.glacier.cooldown, zoneRadius: linearSettings.glacier.zoneRadius },
-]);
+  { id: "ice", label: "Frost Lance", family: "linear", shape: CastShape.LINE, animation: clipOf(linearSettings.ice.castAnim), range: linearSettings.ice.range, speed: linearSettings.ice.speed, cooldown: LINEAR_COOLDOWN.ice },
+  { id: "thunder", label: "Storm Lance", family: "linear", shape: CastShape.LINE, animation: clipOf(linearSettings.thunder.castAnim), range: linearSettings.thunder.range, speed: linearSettings.thunder.speed, cooldown: LINEAR_COOLDOWN.thunder },
+  { id: "meteor", label: "Cinder Fall", family: "linear", shape: CastShape.LINE, animation: clipOf(linearSettings.meteor.castAnim), range: linearSettings.meteor.range, speed: linearSettings.meteor.speed, cooldown: LINEAR_COOLDOWN.meteor },
+  { id: "beam", label: "Nova Beam", family: "linear", shape: CastShape.LINE, animation: clipOf(linearSettings.beam.castAnim), range: linearSettings.beam.range, speed: linearSettings.beam.speed, cooldown: LINEAR_COOLDOWN.beam },
+  { id: "snare", label: "Voltaic Snare", family: "linear", shape: CastShape.ZONE, animation: clipOf(linearSettings.snare.castAnim), range: linearSettings.snare.range, speed: linearSettings.snare.speed, cooldown: LINEAR_COOLDOWN.snare, zoneRadius: linearSettings.snare.zoneRadius },
+  { id: "glacier", label: "Glacial Crown", family: "linear", shape: CastShape.ZONE, animation: clipOf(linearSettings.glacier.castAnim), range: linearSettings.glacier.range, speed: linearSettings.glacier.speed, cooldown: LINEAR_COOLDOWN.glacier, zoneRadius: linearSettings.glacier.zoneRadius },
+].map((skill) => Object.freeze({ ...skill, gameplay: gameplayFor(skill.id) })));
 
 export const AVATAR_SKILLS = Object.freeze([
-  { id: "fire", label: "Fire Trail", family: "avatar", shape: "path", animation: "ext_cast1", speed: avatarSettings.fire.speed },
-  { id: "water", label: "Water Trail", family: "avatar", shape: "path", animation: "ext_cast2", speed: avatarSettings.water.speed },
-  { id: "earth", label: "Earth Trail", family: "avatar", shape: "path", animation: "ext_cast3", speed: avatarSettings.earth.speed },
-  { id: "wind", label: "Wind Trail", family: "avatar", shape: "path", animation: "ext_cast2", speed: avatarSettings.wind.speed },
-]);
+  { id: "fire", label: "Fire Trail", family: "avatar", shape: "path", animation: "ext_cast1", speed: avatarSettings.fire.speed, cooldown: AVATAR_COOLDOWN.fire },
+  { id: "water", label: "Water Trail", family: "avatar", shape: "path", animation: "ext_cast2", speed: avatarSettings.water.speed, cooldown: AVATAR_COOLDOWN.water },
+  { id: "earth", label: "Earth Trail", family: "avatar", shape: "path", animation: "ext_cast3", speed: avatarSettings.earth.speed, cooldown: AVATAR_COOLDOWN.earth },
+  { id: "wind", label: "Wind Trail", family: "avatar", shape: "path", animation: "ext_cast2", speed: avatarSettings.wind.speed, cooldown: AVATAR_COOLDOWN.wind },
+].map((skill) => Object.freeze({ ...skill, gameplay: gameplayFor(skill.id) })));
 
 /**
- * 自研的 20 个技能（`src/forge/`）。
+ * 自研的 22 个技能（`src/forge/`）。
  *
  * ── 从 SKILL_SPECS 生成，不手写第二份 ──
  * 技能的**定义**（id、标签、时长、瞄准形状和范围）全在 forge 的设计文件里。
@@ -62,23 +81,51 @@ const FORGE_PLAY = {
   bloom:  { cooldown: 6.5, animation: "ext_cast1" },
   wood:   { cooldown: 6.0, animation: "ext_cast1" },
   blade:  { cooldown: 4.0, animation: "ext_cast3" },
+  /* 参考图工作流产出的 31–35。自身向的冷却给得长 —— 铁衣是持续增益，
+     能连放的话就没有"什么时候开"这个决策了。 */
+  veil:   { cooldown: 7.0,  animation: "ext_cast2" },
+  coat:    { cooldown: 12.0, animation: "ext_cast2" },
+  shout:   { cooldown: 5.0,  animation: "ext_cast2" },
+  slab:    { cooldown: 5.5,  animation: "ext_cast1" },
+  surge:   { cooldown: 5.0,  animation: "ext_cast1" },
+  sweep:   { cooldown: 3.0,  animation: "ext_cast3" },
+  chime:   { cooldown: 11.0, animation: "ext_cast2" },
+  cinder:  { cooldown: 8.0,  animation: "ext_cast1" },
+  canopy:  { cooldown: 10.0, animation: "ext_cast2" },
+  talis:   { cooldown: 3.5,  animation: "ext_cast3" },
+  torrent: { cooldown: 4.5,  animation: "ext_cast3" },
 };
 
 export const FORGE_SKILLS = Object.freeze(SKILL_SPECS.map((spec) => {
   const play = FORGE_PLAY[spec.id] ?? { cooldown: 6.0, animation: "ext_cast2" };
-  const zone = spec.aim?.shape === "zone";
+  /* ── self 和 arc 也走 ZONE 的瞄准 ──
+     上游的 AimController 只认 LINE 和 ZONE 两种指示器。
+     自身向（self）和弧形扫（arc）在**玩法**上和落点区域不同，
+     但在**瞄准**上它们都是"以自己为心的一个范围"，用 ZONE ���圈正好。
+     漏掉这一条的话它们会被当成线技能，玩家要拖一条瞄准线出去 ——
+     而技能本身根本不往那边打，指示器和效果对不上。 */
+  const shape = spec.aim?.shape;
+  const zone = shape === "zone" || shape === "self" || shape === "arc";
   return {
     id: spec.id,
     label: spec.label,
     family: "forge",
     shape: zone ? CastShape.ZONE : CastShape.LINE,
     animation: play.animation,
-    range: spec.aim?.range ?? 12,
+    /* ── 自身向技能的 range 不能是 0 ──
+       它们在**玩法**上不需要射程（打自己周围），但下游有两个地方
+       要求非零：verifyCastingSkills 的 `range > 0` 校验，以及
+       AimController 的 `clamp(raw, minRange, max(0.4, range))` ——
+       range 为 0 时那个 clamp 把距离压成 0.4，落点圈缩成一个点。
+       取半径本身：自身向技能的"射程"就是它的作用半径。 */
+    range: (spec.aim?.range || spec.aim?.radius) ?? 12,
     speed: 14,
     cooldown: play.cooldown,
     zoneRadius: zone ? (spec.aim?.radius ?? 3) : 0,
-    // 打自己周围的：射程很短的 zone
-    selfCentered: zone && (spec.aim?.range ?? 12) <= 4,
+    /* 只认设计稿明确写出的 self / arc。不能再用“射程短”猜：zone 的射程
+       只决定落点能放多远，猜错后视觉会永远钉在玩家脚下。 */
+    selfCentered: shape === "self" || shape === "arc",
+    gameplay: gameplayFor(spec.id),
   };
 }));
 
@@ -150,6 +197,11 @@ export function verifyCastingSkills() {
     if (!(skill.cooldown > 0)) issues.push(`${skill.id}: 自研技能必须有冷却`);
     if (skill.shape === CastShape.ZONE && !(skill.zoneRadius > 0)) issues.push(`${skill.id}: invalid zone radius`);
     if (skill.family !== "forge") issues.push(`${skill.id}: family 必须是 forge`);
+  }
+  for (const skill of CASTING_SKILLS) {
+    if (!skill.gameplay) issues.push(`${skill.id}: missing gameplay spec`);
+    if (!skill.gameplay?.description) issues.push(`${skill.id}: missing gameplay description`);
+    if (!skill.gameplay?.stats || !Object.keys(skill.gameplay.stats).length) issues.push(`${skill.id}: missing gameplay stats`);
   }
   /* id 全局唯一。撞名的话 skillById 会静默返回**先注册的那个** ——
      我的"陨雨"一度也叫 meteor，和上游 Cinder Fall 撞了，

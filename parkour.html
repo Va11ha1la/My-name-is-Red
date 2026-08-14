@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <title>幽灵行者 · 跑酷关</title>
+    <!-- 样式由 src/parkour/main.js 里 import "../style.css" 引入，
+         页面专属的那几块写在下面。不要改回 <link href="/src/style.css">：
+         dev 模式下 Vite 会把 CSS 包成 JS 模块返回给 HMR，<link> 拿到 JS
+         就整套样式失效，而生产构建是正常的 —— 这种只在 dev 崩的差异极难排查。
+         （和 index.html 同一条注释，同一个坑。） -->
+    <style>
+      /* 判定弹字。居中偏上 —— 正中会压住玩家要看的下一个障碍。 */
+      #pk-judge {
+        position: absolute; left: 50%; top: 26%;
+        transform: translateX(-50%);
+        font: 700 46px/1 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        letter-spacing: .14em; pointer-events: none;
+        opacity: 0; transition: opacity .12s;
+        text-shadow: 0 2px 14px rgba(0,0,0,.85);
+      }
+      #pk-judge.pk-perfect { opacity: 1; color: #e0301e; }
+      #pk-judge.pk-good    { opacity: 1; color: #f2efe9; }
+      #pk-judge.pk-ok      { opacity: 1; color: #9a9488; font-size: 38px; }
+      #pk-judge.pk-miss    { opacity: 1; color: #5c5650; font-size: 38px; }
+
+      #pk-hud {
+        position: absolute; left: 22px; top: 18px;
+        font: 13px/1.7 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        color: #8b8178; pointer-events: none; text-shadow: 0 1px 3px #000;
+      }
+      #pk-hud b { color: #f2efe9; font-variant-numeric: tabular-nums; }
+
+      /* 墙跑演出层。实际速度线在 3D 场景里，这里只负责参考视频中进入墙面后
+         画面边缘收紧的暗角和一圈很薄的朱红擦光。--rush 由镜头包络驱动。 */
+      #pk-rush {
+        --rush: 0; --hit: 0;
+        position: absolute; inset: 0; pointer-events: none;
+        z-index: 1;
+      }
+      #pk-rush::before, #pk-rush::after {
+        content: ""; position: absolute; inset: 0; pointer-events: none;
+      }
+      #pk-rush::before {
+        opacity: var(--rush);
+        background:
+          radial-gradient(ellipse at center, transparent 48%, rgba(10,10,10,.66) 100%),
+          linear-gradient(90deg,
+            rgba(224,48,30,.17) 0%, transparent 24%,
+            transparent 76%, rgba(224,48,30,.17) 100%);
+        box-shadow: inset 0 0 120px rgba(10,10,10,.5);
+      }
+      #pk-rush::after {
+        opacity: var(--hit);
+        background: radial-gradient(circle at 50% 58%,
+          rgba(242,239,233,.48) 0%, rgba(224,48,30,.20) 12%, transparent 42%);
+        mix-blend-mode: screen;
+      }
+
+      /* 血条。纸白条 + 朱红槽，低血时条变红闪 —— 和主游戏同一条视觉语言。 */
+      #pk-hp {
+        position: absolute; left: 22px; top: 42px; width: 210px; height: 8px;
+        background: rgba(224,48,30,.22); border: 1px solid rgba(224,48,30,.5);
+        pointer-events: none; z-index: 2;
+      }
+      #pk-hp > i {
+        display: block; height: 100%; width: 100%;
+        background: #f2efe9; transition: width .12s linear;
+      }
+      #pk-hp.low > i { background: #e0301e; animation: pk-hp-pulse .5s infinite; }
+      @keyframes pk-hp-pulse { 50% { opacity: .35; } }
+
+      /* 受伤红闪：整屏一次快速红晕 + 边缘收紧，读成"被打了"而不是演出滤镜。 */
+      #pk-damage {
+        --dmg: 0;
+        position: absolute; inset: 0; pointer-events: none; z-index: 2;
+        opacity: var(--dmg);
+        background:
+          radial-gradient(ellipse at center, transparent 52%, rgba(224,48,30,.55) 100%),
+          linear-gradient(rgba(224,48,30,.28), rgba(224,48,30,.28));
+      }
+      #pk-hud, #pk-judge, #pk-result, #pk-keys, #loading { z-index: 2; }
+      body.capture #pk-hud,
+      body.capture #pk-judge,
+      body.capture #pk-result,
+      body.capture #pk-keys { visibility: hidden !important; }
+
+      #pk-result {
+        position: absolute; inset: 0; display: none;
+        flex-direction: column; align-items: center; justify-content: center;
+        background: rgba(10,10,10,.82); color: #f2efe9;
+        font: 14px/1.9 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        text-align: center;
+      }
+      #pk-result.on { display: flex; }
+      #pk-result h2 {
+        font-size: 96px; margin: 0 0 6px; color: #e0301e; letter-spacing: .06em;
+      }
+      #pk-result p { margin: 2px 0; }
+      #pk-result .hint { color: #8b8178; margin-top: 18px; }
+      #pk-result kbd {
+        background: #241f1b; border: 1px solid #3a322c; border-radius: 2px;
+        padding: 1px 6px; font-family: inherit; font-size: 12px;
+      }
+
+      #pk-keys {
+        position: absolute; right: 22px; bottom: 20px;
+        font: 12px/1.9 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        color: #7c736b; text-align: right; pointer-events: none;
+        text-shadow: 0 1px 3px #000;
+      }
+      #pk-keys kbd {
+        background: #241f1b; border: 1px solid #3a322c; border-radius: 2px;
+        padding: 1px 5px; font-family: inherit; font-size: 11px; color: #b8afa5;
+      }
+      #pk-keys b { color: #e0301e; }
+      /* 触屏上键位提示换成四象限说明 */
+      body.touch #pk-keys::after {
+        content: "触屏：左右两侧 = 墙跑 · 中上 = 跳 · 中下 = 滑铲";
+        display: block; margin-top: 6px; color: #5c5650;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="app">
+      <div id="stage"></div>
+      <div id="pk-rush"></div>
+      <div id="pk-damage"></div>
+
+      <div id="pk-hud"></div>
+      <div id="pk-hp"><i></i></div>
+      <div id="pk-judge"></div>
+      <div id="pk-result"></div>
+
+      <div id="pk-keys">
+        <span id="pk-jump-hint"><kbd>↑</kbd>/<kbd>W</kbd>/<kbd>空格</kbd> 跳 —— 过<b>路障</b></span><br />
+        <span><kbd>↓</kbd>/<kbd>S</kbd> 滑铲 —— 过<b>低梁</b></span><br />
+        <span><kbd>←</kbd>/<kbd>A</kbd> 左墙跑　<kbd>→</kbd>/<kbd>D</kbd> 右墙跑 —— 过<b>朱红墙段</b></span><br />
+        <span><kbd>R</kbd> 重跑　<kbd>N</kbd> NPR 开关　<span id="pk-mode-hint"><kbd>C</kbd> 荡链变体</span></span>
+      </div>
+
+      <div id="loading">加载中…</div>
+    </main>
+    <script type="module" src="/src/parkour/main.js"></script>
+    <script>
+      if (matchMedia("(pointer: coarse)").matches) document.body.classList.add("touch");
+    </script>
+  </body>
+</html>

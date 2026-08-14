@@ -62,8 +62,13 @@ export const GRADE = Object.freeze({
  *
  * good 用 `null` 而不是某个镜头：它要的正是"什么都没切，只是时间顿了一下"。
  */
+/* Boss 交战中的躲避判定不再切换机位。
+ *
+ * FollowCamera 已经按真实 windup/strike 连续拍摄突进；判定成功后若再播放
+ * brush/crash，就会在第一次正常的突刺镜头之后，突兀地补一张“敌我同框”。
+ * perfect 仍保留更强的短慢放作为奖励，但 camera 始终由战斗跟随镜头持有。 */
 const SHOT_OF = {
-  perfect: "brush",
+  perfect: null,
   good: null,
 };
 
@@ -71,18 +76,38 @@ const SHOT_OF = {
  * **招式**专属分镜。有的招式的看点和别的不在一个空间上，
  * 通用的 brush（对准两人中点）会把它们拍平。
  *
- * 目前只有齿轮佝的弹簧咬击：它的看点是一颗头沿 2.2 米的弹簧飞过来，
- * 那是一条直线运动，要从侧面拍才看得出"距离在缩短"。
+ * 齿轮佝的弹簧咬击已经由 FollowCamera 在真实蓄力/突刺阶段完整拍摄。
+ * 判定导演必须显式跳过它；否则同一招会先拍突刺，随后又切到敌我同框，
+ * 正是实机里那一下突兀的重复展示。null 的语义是“保留慢放，不再切镜头”。
  *
  * 查不到就退回 SHOT_OF —— 加一个招式不必同时加一个镜头。
  */
 const SHOT_BY_MOVE = {
-  bite: "springBite",
+  bite: null,
+  charge: null,
+  slam: null,
+  sweep: null,
+};
+
+/**
+ * **事件**分镜：不是玩家按出来的，是战斗自己走到那一步就放。
+ *
+ * ── 和判定分镜的区别 ──
+ * SHOT_OF / SHOT_BY_MOVE 都挂在"玩家按对了"上，是**奖励**。
+ * 只保留 Boss 入场建立镜头。战斗结束不再自动追加敌我同框/环绕展示；
+ * 击杀后直接把控制权交还普通跟随。
+ */
+export const EVENT_SHOTS = {
+  /* 入场：低角仰拍。4.4~5.3 米的东西从下往上看才读得出体量，
+     而这正是"放大 Boss 增加压迫感"要兑现的那一眼。 */
+  spawn: { shot: "lowAngle", slow: 1.0 },
 };
 
 /** good 档的轻慢放（没有镜头，所以倍率写在这）。 */
 const SLOW_GOOD = 0.35;
 const T_GOOD = 0.42;
+const SLOW_PERFECT = 0.18;
+const T_PERFECT = 1.15;
 /** 窗口打开时的"预感"减速。**极轻** —— 重了会变成明示的 QTE 提示 */
 const SLOW_HINT = 0.82;
 
@@ -114,6 +139,8 @@ export class Director {
     this.grade = null;
     this.time = 0;
     this.duration = 0;
+    /** 事件演出（入场/击杀）的慢放倍率。见 EVENT_SHOTS。 */
+    this.eventSlow = 1;
 
     /** 镜头调度。**所有相机操作都走它** —— 见文件头的分层说明。 */
     this.cinema = new CinemaCamera();
@@ -210,17 +237,48 @@ export class Director {
      * 少了这个空判，一次判定就能把整条主循环打断。 */
     /* 招式专属分镜优先，没有才用判定档的通用镜头。
        **只有 perfect 配招式镜头** —— good 那一档要的正是"什么都没切"。 */
+    const moveKey = this.windowMove?.key;
+    /* Object.hasOwn 不能换成 ??：bite:null 是有意取消第二次切镜，若用 ??，
+       null 会被当成“未配置”并退回 brush，敌我同框展示就又回来了。 */
     const key = grade === GRADE.perfect
-      ? (SHOT_BY_MOVE[this.windowMove?.key] ?? SHOT_OF[grade])
+      ? (Object.hasOwn(SHOT_BY_MOVE, moveKey) ? SHOT_BY_MOVE[moveKey] : SHOT_OF[grade])
       : SHOT_OF[grade];
     if (key && camera && this.cinema.play(key, camera, player, boss)) {
       // 时长由**镜头自己**定：镜头多长，演出就多长。两处各写一个数必然漂移
       this.duration = this.cinema.duration;
     } else {
-      this.duration = T_GOOD;
+      this.duration = grade === GRADE.perfect ? T_PERFECT : T_GOOD;
     }
   }
 
+  /**
+   * 放一段**事件**分镜（当前只用于入场）。
+   *
+   * 和 begin() 的区别：这个不是玩家按出来的，是战斗走到那一步就放。
+   * 所以没有判定档、没有 dodged，只有"放哪个镜头、慢到什么程度"。
+   *
+   * **不打断正在放的判定演出** —— 那个是玩家挣来的，凭什么被系统抢掉。
+   *
+   * @param name   EVENT_SHOTS 的键（spawn）
+   * @returns 起没起来
+   */
+  playEvent(name, camera, player, boss) {
+    const spec = EVENT_SHOTS[name];
+    if (!spec || !camera) return false;
+    if (this.playing) return false;
+
+    if (!this.cinema.play(spec.shot, camera, player, boss)) return false;
+    this.playing = true;
+    /* 事件演出没有判定档。标成 event —— timeScale 和 ownsCamera 都要
+       认得它，而 GRADE.perfect 那一档带着"玩家躲开了"的语义，借用会串。 */
+    this.grade = "event";
+    this.eventSlow = spec.slow;
+    this.time = 0;
+    this.duration = this.cinema.duration;
+    /* 事件演出期间**关掉窗口** —— 入场镜头里 Boss 还没起手。 */
+    this.closeWindow();
+    return true;
+  }
 
   /**
    * 这一帧的时间倍率。**main.js 把它乘进 dt。**
@@ -234,7 +292,14 @@ export class Director {
    */
   get timeScale() {
     if (this.playing) {
-      const base = this.cinema.playing ? this.cinema.timeScale : SLOW_GOOD;
+      /* 事件演出用 EVENT_SHOTS 给的倍率，不用镜头自带的 ——
+         同一个镜头在不同场合该有不同的时间感：`arc` 当击杀演出要慢
+         （让玩家多看两秒），而将来当过场用时可能就该常速。 */
+      const base = this.grade === "event"
+        ? this.eventSlow
+        : this.cinema.playing
+          ? this.cinema.timeScale
+          : this.grade === GRADE.perfect ? SLOW_PERFECT : SLOW_GOOD;
       /* 尾段回速：最后 30% 从慢速滑回 1，不是突然弹回。
          突然弹回会有一下「顿」，而这一顿正好落在玩家要接着操作的时刻。 */
       const p = this.duration > 0 ? this.time / this.duration : 1;

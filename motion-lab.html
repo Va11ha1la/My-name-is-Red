@@ -52,6 +52,14 @@
   #hud { position:absolute; left:14px; top:12px; color:#7c736b; font-size:11px;
     line-height:1.8; pointer-events:none; text-shadow:0 1px 3px #000; }
   #hud b { color:#e8e2da; font-variant-numeric:tabular-nums; }
+  #compareLabels { position:absolute; left:0; right:300px; bottom:24px; display:none;
+    grid-template-columns:1fr 1fr; pointer-events:none; text-align:center; }
+  #compareLabels.on { display:grid; }
+  #compareLabels span { justify-self:center; min-width:96px; padding:4px 12px;
+    border:1px solid rgba(232,226,218,.24); border-radius:3px;
+    background:rgba(13,11,10,.76); color:#e8e2da; font-size:12px; letter-spacing:.08em;
+    text-shadow:0 1px 3px #000; }
+  #compareLabels span:last-child { color:#ff8a70; border-color:rgba(216,50,30,.55); }
   #loading { position:absolute; inset:0; display:grid; place-items:center;
     background:#0d0b0a; color:#8b8178; font-size:13px; z-index:5; }
 </style>
@@ -59,6 +67,7 @@
 <body>
 <div id="view"></div>
 <div id="hud"></div>
+<div id="compareLabels"><span>旧版</span><span>新版待审</span></div>
 <div id="loading">载入模型…</div>
 
 <div id="panel">
@@ -66,6 +75,10 @@
 
   <h2>模型</h2>
   <div class="row" id="actors"></div>
+  <div class="row">
+    <button id="comparePlayer">并排对比：机甲旧版 / 新版</button>
+  </div>
+  <p class="hint">新版只放在工作台审核，不会自动接入游戏。</p>
 
   <h2>动作</h2>
   <input id="search" type="text" placeholder="筛选 clip 名…">

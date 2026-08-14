@@ -80,8 +80,24 @@ ws.addEventListener("message", (event) => {
 await send("Runtime.enable");
 await send("Page.enable");
 await send("Page.navigate", { url: URL });
-console.log("等 55s…");
-await sleep(55000);
+/* 等**揭幕**，不是等固定秒数。
+ * 预热时长会随别人改技能代码而变（实测 43s → 更长），
+ * 写死 55s 的话会拍到还在转的"准备技能特效…"屏 ——
+ * 那张图上怪物区域和天空都是同一个纯色，量出来对比度 0.0，
+ * 看起来像"怪物不见了"，其实是根本没进游戏。 */
+await sleep(12000);
+let liveAt = -1;
+for (let i = 0; i < 60; i += 1) {
+  const live = await evaluate(`JSON.stringify({
+    done: !!document.querySelector("#loading.done"),
+    hasMonster: !!(window.__scene && window.__scene.getObjectByName("infernal-road-devourer-3d")),
+  })`);
+  if (live.done && live.hasMonster) { liveAt = 12 + i * 2; break; }
+  await sleep(2000);
+}
+console.log(liveAt > 0 ? `揭幕 + 模型就绪，用时约 ${liveAt}s` : "⚠ 等不到揭幕，继续（下面的量可能是加载屏）");
+// 再给几帧让画面稳定（软件光栅只有个位数帧率）
+await sleep(3000);
 
 /* ── 1. 用真实顶点投影，量它在屏幕上实际盖住哪一块 ── */
 const hull = await evaluate(`(() => {

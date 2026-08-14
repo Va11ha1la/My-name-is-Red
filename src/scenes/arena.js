@@ -86,6 +86,7 @@ export default {
     {
       prop: "ring", bearing: 200, radius: 22, size: 26,
       orient: "tangent", pitch: -0.12, sink: 3.0,
+      landmark: "exit-ring", portalDiameter: 18.2, planeAxis: "x",
       backdrop: true, collider: "none",
     },
   ],
