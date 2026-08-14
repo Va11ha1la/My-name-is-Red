@@ -22,6 +22,37 @@ npm ci
 
 ## 部署
 
+### 公网游玩链接（Cloudflare Pages）
+
+当前线上地址：<https://my-name-is-red.pages.dev>
+
+不受公司内网限制，任何人打开链接即可游玩。选它是因为免费方案里只有它能完整装下
+本项目：单文件上限 25 MiB（本项目最大的 `mecha-bike-transform-operable.glb` 为
+11 MB），总体积和访问流量都不设上限。相比之下 Netlify、Vercel 的免费额度是每月
+100 GB 流量 —— 首次进入要拉约 200 MB 资源，折算下来只够五百人次。GitHub Pages
+则不解析 Git LFS，模型会变成文本指针，游戏直接白屏。
+
+更新线上版本：
+
+```powershell
+npm run build
+npx wrangler pages deploy dist --project-name=my-name-is-red --branch=main
+```
+
+首次执行前需要 `npx wrangler login` 完成浏览器授权。每次部署都会生成一个带哈希
+前缀的预览地址（形如 `https://<hash>.my-name-is-red.pages.dev`），而
+`my-name-is-red.pages.dev` 始终指向 `main` 分支的最新一次部署。
+
+`public/robots.txt` 屏蔽了搜索引擎抓取，所以链接不会被搜到，但**拿到链接的人都能
+打开** —— 静态托管没有服务端校验，免费版也无法给 `pages.dev` 设访问密码。需要真正
+的访问控制时，得换成带鉴权的托管方式。
+
+部署前请确认 `dist/` 中没有超过 25 MiB 的文件，否则该文件会被平台拒绝：
+
+```powershell
+Get-ChildItem -Recurse dist -File | Where-Object Length -gt 26214400
+```
+
 ### 公司内网临时试玩
 
 在一台公司网络内可访问的电脑上构建并启动静态预览服务：
