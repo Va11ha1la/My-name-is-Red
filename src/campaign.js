@@ -105,9 +105,9 @@ export const LEVELS = [
   {
     id: "l3", kind: "ride", scene: "highway", name: "间章 · 炼狱机道",
     teach: "变形与驾驶 · 按 7 变形，W 油门，Shift 增压",
-    goal: "驶完 3 公里",
+    goal: "驶完 10 公里",
     exit: { mode: "ride", variant: "shiny" },
-    rideDistance: 3000,
+    rideDistance: 10000,
   },
 
   /* ── 4：走廊。bridge 是 corridor 场地，绕不过去，逼玩家学防御。 ── */
@@ -290,8 +290,9 @@ export class Campaign {
   }
 
   reset() {
-    this.maxHp = 100;
-    this.hp = 100;
+    // 200 滴血（2026-08-15 用户拍板）。敌人伤害没动，等于整体容错翻倍。
+    this.maxHp = 200;
+    this.hp = 200;
     this.invincible = TEMP_PLAYER_INVINCIBLE;
     /* ── power / reach / haste 保留，但**恒定** ──
      * 肉鸽版里这三个是祝福加上去的。线性版没有祝福，但这三个字段不删：

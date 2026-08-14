@@ -394,6 +394,13 @@ export class ExitField {
     };
   }
 
+  /** 验证用：第一扇已经升起的门的落脚点。调用方把角色挪过去，
+   *  剩下的进门判定仍走 update() 那条正常路径。 */
+  debugEntryPose() {
+    const gate = this.gates.find((g) => !g.triggered) ?? this.gates[0];
+    return gate ? this.entryPose(gate) : null;
+  }
+
   nearest(playerPos, radius = 7.5) {
     let best = null;
     let bestDist = radius;

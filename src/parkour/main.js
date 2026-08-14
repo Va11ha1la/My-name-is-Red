@@ -34,6 +34,9 @@ import {
 import { CAMPAIGN_HANDOFF_KEY } from "../campaign.js";
 import "../style.css";
 
+/** 终点里程的公里显示。1.5km 这类非整数不能走 toFixed(0)（会显示成 2km）。 */
+const WIN_KM = (ENDLESS_WIN_DISTANCE / 1000).toFixed(1).replace(/\.0$/, "");
+
 const view = document.getElementById("stage");
 const loadingEl = document.getElementById("loading");
 const hudEl = document.getElementById("pk-hud");
@@ -196,11 +199,12 @@ function updateHud() {
     }
   }
   if (runner.endless) {
-    /* 无尽没有进度条 —— 距离就是进度，2km 是终点线。 */
+    /* 无尽没有进度条 —— 距离就是进度，ENDLESS_WIN_DISTANCE 是终点线。
+       终点写成一位小数：1.5km 用 toFixed(0) 会被四舍五入成 "2km"。 */
     const km = runner.distance >= 1000
       ? `${(runner.distance / 1000).toFixed(2)}km` : `${Math.round(runner.distance)}m`;
     hudEl.innerHTML =
-      `距离 <b>${km}</b><b style="opacity:.45">/${(ENDLESS_WIN_DISTANCE / 1000).toFixed(0)}km</b>` +
+      `距离 <b>${km}</b><b style="opacity:.45">/${WIN_KM}km</b>` +
       ` · 速度 <b>${runner.speed.toFixed(0)}</b> · 连击 <b>${runner.combo}</b>` +
       ` · 完美 <b>${runner.perfect}</b> · 漏 <b>${runner.missed}</b>`;
     return;
@@ -224,11 +228,11 @@ function showResult() {
     return;
   }
   if (runner.endless) {
-    /* 无尽结算：2km 过关，或 HP 归零死亡（R 重来）。 */
+    /* 无尽结算：跑满 ENDLESS_WIN_DISTANCE 过关，或 HP 归零死亡（R 重来）。 */
     if (s.victory) {
       resultEl.innerHTML =
         `<h2 style="color:#f2efe9">过关</h2>` +
-        `<p>2km 达成 · 剩余 <b>${s.hp}</b> HP</p>` +
+        `<p>${WIN_KM}km 达成 · 剩余 <b>${s.hp}</b> HP</p>` +
         `<p>完美 ${s.perfect} · 良 ${s.good} · 漏 ${s.missed}</p>` +
         `<p>最高连击 ${s.bestCombo}</p>` +
         `<p class="hint">按 <kbd>R</kbd> 再来一局</p>`;

@@ -203,7 +203,7 @@ export class ParkourRunner {
     /* ── 无尽模式 ──
      * 血条规则（用户拍板）：**只扣不回** —— good 扣 3、miss/掉坑各扣 20、
      * perfect 不回血。受伤后 1.2s 无敌（期间不吃第二下）+ 角色闪烁。
-     * HP 归零死亡重来，跑到 1km（ENDLESS_WIN_DISTANCE）过关。
+     * HP 归零死亡重来，跑到 1.5km（ENDLESS_WIN_DISTANCE）过关。
      * 速度随里程递进（chart.endlessSpeed），WallRunner 的沿墙速度每帧同步，
      * 保证"贴墙略快于地面"的手感在 20m/s 时仍然成立。 */
     this.endless = !!track.chart.endless;
@@ -622,7 +622,7 @@ export class ParkourRunner {
 
     /* ── 6. 冲线 ──
      * 有限赛道：跑完总长冲线。
-     * 无尽模式：跑到 ENDLESS_WIN_DISTANCE（2km）过关；HP 归零死亡
+     * 无尽模式：跑到 ENDLESS_WIN_DISTANCE（1.5km）过关；HP 归零死亡
      * （见 #damage）。 */
     if (!this.endless && this.distance >= this.track.total) {
       this.distance = this.track.total;
@@ -860,7 +860,7 @@ export class ParkourRunner {
       bestCombo: this.bestCombo,
     };
     if (this.endless) {
-      /* 无尽结算：胜利（2km 过关）还是 HP 归零死亡，评级按距离。 */
+      /* 无尽结算：胜利（1.5km 过关）还是 HP 归零死亡，评级按距离。 */
       return {
         ...base,
         distance: this.distance,

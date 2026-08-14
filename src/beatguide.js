@@ -10,21 +10,23 @@ import { RHYTHM_RATE, RHYTHM_STEP } from "./rhythmchain.js";
  * 那比没有指引条更糟。所以标记位置每帧从 `conductor.beat` 算出来，
  * 和判定读的是同一把尺子，结构上不可能对不上。
  *
- * ── 视觉走 2x，音频仍走原网格 ──
- * Conductor 仍是 280 BPM（214ms 一格），MikuTap 的伴奏和按键采样也完全
- * 不改频率。这里只把视觉 beat 乘 RHYTHM_RATE=2，并在每个视觉步放一个
- * 标记：标记现在每约 107ms 到一次中央，动作命点也同样是约 107ms。
- * 按键音仍按原来的约 214ms 网格发声，因此一格声音里能接收两次动作输入。
+ * ── 视觉与音频同频（RHYTHM_RATE = 1）──
+ * Conductor 是 280 BPM（214ms 一格），MikuTap 的伴奏和按键采样也是这个
+ * 频率。这里把视觉 beat 乘 RHYTHM_RATE 后在每个视觉步放一个标记：
+ * 倍率为 1 时标记每约 214ms 到一次中央，动作命点同样是约 214ms
+ * —— 一格声音对应一次命点（2026-08-15 用户要求把可触发频率减半）。
  * rhythmchain.js 使用同一倍率，所以视觉命中与出招判定不会漂开。
  *
  * ── 环的大小是**照判定窗画的**，不是随手定的 ──
- * 判定窗 ±90ms，跑道长 4 个视觉步（约 429ms）。所以窗口占半程的
+ * 判定窗 ±90ms，跑道长 LEAD_STEPS 个视觉步（约 429ms）。所以窗口占半程的
  * 90/429 ≈ 21% —— 环的半径就取半程的 21%。玩家看到"压进环里"
  * 和系统判"命中"是同一件事，不需要靠猜。
  */
 
-/** 跑道长度（2x 视觉步）。4 步 ≈ 429ms 的提前量。 */
-const LEAD_STEPS = 4;
+/** 跑道长度（视觉步）。提前量固定约 429ms —— 步长随 RHYTHM_RATE 变化
+ *  （倍率 2 时一步 107ms 要 4 步，倍率 1 时一步 214ms 只要 2 步），
+ *  写成除法而不是常数 4，改倍率时提前量不会跟着翻倍。 */
+const LEAD_STEPS = Math.max(1, Math.round(4 / RHYTHM_RATE));
 /** 每几个“伪节拍”放一个标记；与出招判定共用同一常量。 */
 const STEP_EVERY = RHYTHM_STEP;
 /** 判定窗（秒）。和 conductor.js 的 JUDGE.perfect 同源，改那边要改这里。 */
@@ -78,7 +80,7 @@ export class BeatGuide {
     this.show(on && Boolean(conductor?.playing));
     if (!this.visible || !this.track) return;
 
-    const beat = conductor.beat * RHYTHM_RATE; // 2x 伪节拍（小数）
+    const beat = conductor.beat * RHYTHM_RATE; // 演奏节拍（倍率 1 = 与音乐同频）
     if (!Number.isFinite(beat)) return;
 
     /* 半程像素宽度。用 clientWidth 而不是写死：轨道宽度是 CSS 里按视口

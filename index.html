@@ -79,37 +79,38 @@
 
       <div id="skill-tree"></div>
 
-      <!-- 正式战斗的技能输入：WASD 只移动，H 开谱，其余字母每键发声并组成
-           两键 / 三键指令。命中后自动释放，不再唤回开发期右侧招式栏。 -->
+      <!-- 正式战斗的技能输入：WASD 只移动，` 开谱，其余字母每键发声。
+           基础动作与身法是单键，导入 / 自制技能是三键。命中后自动释放，
+           不再唤回开发期右侧招式栏。 -->
       <section id="combo-guide" class="hidden" aria-label="技能搓招表">
         <header>
           <span>LETTER COMMAND</span>
           <strong>朱脉指令谱</strong>
-          <small>按 <kbd>H</kbd> 收起</small>
+          <small>按 <kbd>`</kbd> 收起</small>
         </header>
-        <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 始终移动，<kbd>H</kbd> 只负责开谱；其余指令字母每次按下都会发声。常用动作双击同键，复杂技能最多三键，命中后自动瞄准释放。</p>
+        <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 始终移动，<kbd>`</kbd> 只负责开谱；其余指令字母每次按下都会发声。基础动作与身法各占一个单键，按下即出手；导入与自制技能是 <kbd>Q</kbd> / <kbd>Z</kbd> 开头的三键，命中后自动瞄准释放。</p>
         <div id="combo-list"></div>
         <footer>全部技能开局开放 · 佛龛只强化威力 / 冷却 / 范围</footer>
       </section>
 
+      <!-- 搓招输入回显。挂在画面上方（不再压在底部节奏条上），每按对一个键
+           就往 #combo-sequence 里塞一个键块，越靠后的键越炫；冷却中变灰。 -->
       <div id="combo-input" aria-live="polite">
-        <small>COMMAND</small>
-        <strong id="combo-sequence">—</strong>
-        <span id="combo-readout">字母双击 / 三键搓招</span>
+        <strong id="combo-sequence"></strong>
+        <span id="combo-readout">单键出招 / Q · Z 三键技能</span>
       </div>
 
       <div id="hint" class="hidden">
         <strong>机甲技术底座</strong>
         <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 始终移动 · Boss 战继续沿原自动路线 · 按住左键拖拽转视角</span>
-        <span><strong>技能演奏</strong>：<kbd>JJ</kbd> 轻击 · <kbd>KK</kbd> 重击 · <kbd>JIO</kbd> 冰枪 · <kbd>JKL</kbd> 光矛；<kbd>H</kbd> 查看完整指令谱</span>
-        <span><kbd>Tab</kbd> 佛龛技能谱（安全时）· 全技能开局开放 · 朱红只强化属性并显示按键 · <kbd>'</kbd> 收起 / 拔出武器</span>
-        <span><kbd>NN</kbd> 跳跃（靠墙自动墙跑）· <kbd>JEV</kbd> 前滚闪避 · <kbd>JUB</kbd> 空中连斩 · <kbd>MM</kbd> 高跃下砸</span>
-        <span><kbd>VV</kbd> 裂变重组 · <kbd>JVM</kbd> 人形变摩托；摩托形态按 <kbd>V</kbd> 恢复人形</span>
+        <span><strong>技能演奏</strong>：<kbd>J</kbd> 轻击 · <kbd>K</kbd> 重击（基础动作与身法全是单键）· <kbd>QXI</kbd> 冰枪 · <kbd>ZXL</kbd> 光矛；<kbd>`</kbd> 查看完整指令谱</span>
+        <span><kbd>Tab</kbd> 佛龛技能谱（安全时）· 全技能开局开放 · 朱红只强化属性并显示按键 · <kbd>QT</kbd> 收起 / 拔出武器</span>
+        <span><kbd>N</kbd> 跳跃（靠墙自动墙跑）· <kbd>R</kbd> 前滚翻（<kbd>空格</kbd> 同）· <kbd>L</kbd> 滑铲 · <kbd>QJ</kbd> 空中连斩 · <kbd>M</kbd> 高跃下砸</span>
         <span>摩托形态：<kbd>W</kbd> 油门 · <kbd>W</kbd>+<kbd>Shift</kbd> <strong>抬头加速</strong> · <kbd>S</kbd> 刹车/倒车 · <kbd>A</kbd><kbd>D</kbd> 打把（车身相对，停着打把不转向）· <kbd>V</kbd> 变回人形</span>
         <span><strong>战役</strong>：线性 10 关（5 杂鱼 + 1 飙车 + 1 跑酷 + 3 Boss）· 清场后走进门 = 下一关 · <kbd>Enter</kbd> 败北后重打本关 · <code>?level=b1</code> 跳关 · <code>?scene=arena</code> 自由模式</span>
-        <span><strong>法术</strong>：<kbd>JPC</kbd> 朱雀符 · <kbd>JPB</kbd> 落雷符 · <kbd>JPG</kbd> 墨盾</span>
+        <span><strong>法术</strong>：<kbd>QC</kbd> 朱雀符 · <kbd>QK</kbd> 落雷符 · <kbd>QO</kbd> 墨盾</span>
         <span>调试：<kbd>Alt</kbd>+<kbd>,</kbd> 上一间 · <kbd>Alt</kbd>+<kbd>.</kbd> 下一间 · <kbd>Alt</kbd>+<kbd>`</kbd> 立刻清场开门 · <kbd>Alt</kbd>+<kbd>E</kbd> 清除 Boss（共 8 个场景，<code>?scene=id</code>）</span>
-        <span><kbd>Alt</kbd>+<kbd>N</kbd> NPR 开关 · <kbd>Alt</kbd>+<kbd>B</kbd> 骨架 · <kbd>Alt</kbd>+<kbd>M</kbd> MotionBricks · <kbd>Alt</kbd>+<kbd>/</kbd> 网格 · <kbd>H</kbd> 技能指令谱 · <kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>9</kbd> 逐条播放 · <kbd>0</kbd> 退出预览</span>
+        <span><kbd>Alt</kbd>+<kbd>N</kbd> NPR 开关 · <kbd>Alt</kbd>+<kbd>B</kbd> 骨架 · <kbd>Alt</kbd>+<kbd>M</kbd> MotionBricks · <kbd>Alt</kbd>+<kbd>/</kbd> 网格 · <kbd>`</kbd> 技能指令谱 · <kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>9</kbd> 逐条播放 · <kbd>0</kbd> 退出预览</span>
         <span>按住 <kbd>Z</kbd>/<kbd>X</kbd>/<kbd>C</kbd>/<kbd>V</kbd>/<kbd>F</kbd>/<kbd>Q</kbd> 切换 MotionBricks 风格</span>
       </div>
 

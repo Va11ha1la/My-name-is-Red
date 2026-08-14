@@ -58,6 +58,32 @@ const CUES = Object.freeze({
 
 const assetUrl = (file) => `/audio/sfx/${file}`;
 
+/**
+ * 攻击类音效整体音量（2026-08-15 用户："缩小到原先的 80%"）。
+ *
+ * 收在这一层而不是逐个调用点乘 0.8 —— 攻击音在 main.js 里有十来个触发点
+ * （挥砍、命中、技能释放、法术、爆发），逐点改必漏，改完再想统一调整又要
+ * 重新翻一遍。这里判一次前缀，所有攻击音自动跟着走。
+ */
+const ATTACK_GAIN = 0.8;
+
+/** 非攻击音：移动、拔刀、蓄力、变形伺服，这些不在"攻击音效"里，不缩。 */
+const NON_ATTACK_CUES = new Set([
+  "dash.servo", "dash.whoosh", "plunge.descent",
+  "move.land", "move.slide",
+  "weapon.draw", "weapon.sheath",
+  "spellBolt.charge", "burst.charge",
+  "spell.ward",
+]);
+
+/** 这条 cue 算不算攻击音。命中 / 挥砍 / 突刺 / 释放 / 技能本体都算。 */
+function isAttackCue(cueName) {
+  if (!cueName || NON_ATTACK_CUES.has(cueName)) return false;
+  return /\.(hit|swing|thrust|release|impact|parry|heavy|flurry)$/.test(cueName)
+    || cueName.startsWith("skill.")
+    || cueName === "spell.cast";
+}
+
 const SKILL_CUE = Object.freeze({
   ice: "skill.ice",
   thunder: "stormLance.release",
@@ -233,16 +259,20 @@ export class SfxDirector {
     if (!cue || !context || !this.master) return null;
     if (context.state === "suspended") context.resume().catch(() => {});
 
+    /* 攻击音统一 ×0.8。放在采样和合成分支**之前** —— 资源没加载完时走的是
+       程序化兜底，两条路的音量必须一致，否则同一招在加载前后忽大忽小。 */
+    const level = isAttackCue(cueName) ? gain * ATTACK_GAIN : gain;
+
     const buffer = this.buffers.get(cueName);
     if (buffer) {
       if (this.debug) console.info(`[sfx] ${cueName} · asset`);
-      return this.#playBuffer(buffer, { gain, rate, detune, loop: false });
+      return this.#playBuffer(buffer, { gain: level, rate, detune, loop: false });
     }
 
     // Load in the background; the current strike still gets an audible sketch.
     this.#load(cueName);
     if (this.debug) console.info(`[sfx] ${cueName} · procedural fallback`);
-    return this.#playSynth(cue.synth, cue.duration, { gain, rate });
+    return this.#playSynth(cue.synth, cue.duration, { gain: level, rate });
   }
 
   playHit(moveName, { hits = 0, kills = 0 } = {}) {
@@ -491,7 +521,9 @@ export class SfxDirector {
         if (stopped) return;
         const p = clamp01(progress);
         const t = context.currentTime;
-        output.gain.setTargetAtTime(lerp(0.035, 0.14, lengthRatio) * lerp(0.55, 1, p), t, 0.012);
+        // 雷枪飞行音不走 play()，这里手动跟上同一档攻击音衰减
+        output.gain.setTargetAtTime(
+          lerp(0.035, 0.14, lengthRatio) * lerp(0.55, 1, p) * ATTACK_GAIN, t, 0.012);
         filter.frequency.setTargetAtTime(lerp(520, 2500, p) * lerp(1.12, 0.86, lengthRatio), t, 0.014);
       },
       stop: (fade = 0.05) => {

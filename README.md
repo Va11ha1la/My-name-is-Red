@@ -1,5 +1,14 @@
 # 机甲动作游戏 · 技术底座
 
+## 🎮 [点击这里直接游玩公网版 →](https://my-name-is-red.pages.dev)
+
+**推荐入口：** [打开《我的名字叫红》](https://my-name-is-red.pages.dev)
+
+- 不需要公司内网，拿到链接后直接点击即可进入。
+- 首次进入会加载约 200 MB 的模型、音频和特效资源，请等待预加载完成。
+- 更新后如果浏览器仍显示旧版本，请按 `Ctrl + F5` 强制刷新。
+- [跑酷地图](https://my-name-is-red.pages.dev/parkour) · [VFX 特效工作台](https://my-name-is-red.pages.dev/vfx-lab) · [动作工作台](https://my-name-is-red.pages.dev/motion-lab) · [武器预览](https://my-name-is-red.pages.dev/weapon-preview)
+
 真骨骼蒙皮 + 动作混合 + 第三人称控制的完整 H5 动作游戏。当前包含线性战役、
 杂兵与 Boss 战、摩托竞速、跑酷间章、技能树、战斗音效和多套技能特效工作台。
 

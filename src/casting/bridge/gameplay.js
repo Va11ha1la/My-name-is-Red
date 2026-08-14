@@ -42,11 +42,12 @@ export const SKILL_GAMEPLAY = Object.freeze({
     stats: { 爆发: "34", 灼烧: "5/s · 3s", 破韧: "34", 半径: "2m" },
   },
   beam: {
-    kind: "segment", radius: 1.1, damage: 24, poise: 18,
+    // fullRange 同光矛 / 疫种：光束永远打满整条射程，终点余辉也落在满射程处。
+    kind: "segment", radius: 1.1, damage: 24, poise: 18, fullRange: true,
     force: { kind: "direction", strength: 2.2 },
     hold: { radius: 2.2, damage: 7, tick: 0.25 }, shake: 0.7, stop: 0.06,
-    description: "白光贯穿路径；终点余辉持续烧灼并沿光束方向推离目标。",
-    stats: { 贯穿: "24", 余辉: "7 / 0.25s", 推力: "2.2", 终点场: "2.2m" },
+    description: "白光打满整条射程并贯穿沿途所有敌人；终点余辉持续烧灼并沿光束方向推离目标。",
+    stats: { 贯穿: "24", 余辉: "7 / 0.25s", 推力: "2.2", 终点场: "2.2m", 射程: "打满" },
   },
   snare: {
     kind: "zone", damage: 6, tick: 0.4, poise: 5,
@@ -132,10 +133,13 @@ export const SKILL_GAMEPLAY = Object.freeze({
     stats: { 爆发: "38", 灼烧: "5/s · 4s", 破韧: "42", 击退: "5" },
   },
   lumen: {
-    kind: "segment", radius: 0.8, damage: 32, poise: 28,
+    /* fullRange：瞄准距离不跟着最近的敌人收缩，永远打满整条射程。
+       segment 判定本来就命中沿途每一个目标，收缩射程才是"只打到第一个人"
+       的真正原因 —— 光矛的签名是贯穿，不该停在第一个身上。 */
+    kind: "segment", radius: 0.8, damage: 32, poise: 28, fullRange: true,
     shake: 0.7, stop: 0.06,
-    description: "瞬发白光贯穿整条直线，高伤高破韧但不击退。",
-    stats: { 贯穿: "32", 破韧: "28", 半径: "0.8m", 位移: "无" },
+    description: "瞬发白光打满整条射程并贯穿沿途所有敌人，高伤高破韧但不击退。",
+    stats: { 贯穿: "32", 破韧: "28", 半径: "0.8m", 射程: "打满" },
   },
   tide: {
     kind: "segment", radius: 2.4, damage: 18, poise: 18,
@@ -159,12 +163,13 @@ export const SKILL_GAMEPLAY = Object.freeze({
     stats: { 伤害: "8", 囚禁: "2.5s", Boss减速: "60%", Boss封招: "1s" },
   },
   blight: {
-    kind: "segment", radius: 1.3, damage: 12, poise: 8,
+    // fullRange 同光矛：疫种铺满整条射程并感染沿途每一个，不停在第一个身上。
+    kind: "segment", radius: 1.3, damage: 12, poise: 8, fullRange: true,
     statuses: [{ kind: "burn", duration: 3, dps: 4 }, { kind: "vulnerable", duration: 3, amount: 0.12 }],
     chain: { count: 4, radius: 5, falloff: [0.8, 0.7, 0.6, 0.5], slow: true },
     shake: 0.4, stop: 0.04,
-    description: "疫种沿地面缓慢传染，造成腐蚀并让感染者承受更多伤害。",
-    stats: { 首击: "12", 腐蚀: "4/s · 3s", 易伤: "12% · 3s", 传染: "4 个" },
+    description: "疫种沿地面打满整条射程，贯穿感染沿途所有敌人并让他们承受更多伤害。",
+    stats: { 首击: "12", 腐蚀: "4/s · 3s", 易伤: "12% · 3s", 传染: "4 个", 射程: "打满" },
   },
   well: {
     kind: "zone", damage: 5, finishDamage: 24, tick: 0.4, poise: 10,

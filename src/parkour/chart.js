@@ -502,8 +502,8 @@ export const PARKOUR_DMG_GOOD = 3;
 export const PARKOUR_DMG_MISS = 20;
 export const PARKOUR_DMG_FALL = 20;
 export const PARKOUR_INVINCIBLE = 1.2;
-/** 无尽模式的目标里程：跑 1km 过关。 */
-export const ENDLESS_WIN_DISTANCE = 1000;
+/** 无尽模式的目标里程：跑 1.5km 过关。 */
+export const ENDLESS_WIN_DISTANCE = 1500;
 /** 离墙落地时长（秒）。生成器用它保证墙-墙净距 ≥ 落地距离 + 2m 余量。
  *  数值与 runner 的 PARKOUR_WALLRUN.dropTime 同源，由 verify ⑧ 断言一致。 */
 export const ENDLESS_WALL_RECOVERY_SECONDS = 0.76;
@@ -512,11 +512,11 @@ export const ENDLESS_WALL_RECOVERY_SECONDS = 0.76;
  *  折成米随速度放大：20m/s 时 5m，仍低于 zigzag 内部的 6m 连招间距。 */
 export const ENDLESS_REACT_FLOOR = Object.freeze({ meters: 3.5, seconds: 0.25 });
 
-/** 无尽评级档：只按距离。1km 即满分线。 */
+/** 无尽评级档：只按距离。1.5km 即满分线，与 ENDLESS_WIN_DISTANCE 同源。 */
 export function endlessRank(distance) {
-  if (distance >= 1000) return "S";
-  if (distance >= 700) return "A";
-  if (distance >= 400) return "B";
+  if (distance >= ENDLESS_WIN_DISTANCE) return "S";
+  if (distance >= ENDLESS_WIN_DISTANCE * 0.7) return "A";
+  if (distance >= ENDLESS_WIN_DISTANCE * 0.4) return "B";
   return "C";
 }
 

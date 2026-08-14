@@ -52,6 +52,7 @@ import {
   PERFORMANCE_COMMANDS,
   PERFORMANCE_COMMAND_BY_KEYS,
 } from "./performance-commands.js";
+import { ComboGroundHints } from "./combohints.js";
 
 const stage = document.getElementById("stage");
 const loading = document.getElementById("loading");
@@ -220,6 +221,21 @@ if (import.meta.env.DEV) {
     dispatchPerformance(sequence) {
       const command = PERFORMANCE_COMMAND_BY_KEYS.get(String(sequence).toUpperCase());
       return command ? releasePerformanceCommand(command, [...command.keys]) : false;
+    },
+    /* 地面按法提示同样是**时间上**的量：它每隔几秒才冒一条、几秒后化掉，
+       截图碰不碰得上全看运气。开只读口子让 verify 连续采样在场数量。 */
+    get comboHints() { return comboHints; },
+    get lastLineCast() { return lastLineCast; },
+    /* 贯穿标记：技能的射程是不是"打满"没法从画面上量，
+       直接读桥接层的 gameplay 规格。 */
+    get skillGameplay() {
+      const out = {};
+      for (const command of COMBO_COMMANDS) {
+        if (command.kind !== "skill") continue;
+        const spec = COMBO_SKILLS.get(command.skillId)?.gameplay;
+        if (spec) out[command.skillId] = spec;
+      }
+      return out;
     },
     /* 韧性是**时间上**的量：一张静止的图里，「打不断」和「没打中」长得一样。
        要验证只能隔次采样，所以把玩家韧性和敌人列表都开个只读口子。
@@ -409,6 +425,21 @@ if (import.meta.env.DEV) {
          否则角色仍停在 walkFrom，出口状态机又因入场冻结而永远收不到下一帧。 */
       if (levelArrival.playing) levelArrival.cancel(true);
       enemies.forceClear();
+      /* Boss 关一并摘掉 Boss —— 「清场」在 Boss 关的语义就是连 Boss 一起清，
+         只清杂兵的话门永远不开，调用方还得再记得按一次 Alt+E。 */
+      removeBossForDebug();
+      return true;
+    },
+    /* 把角色**挪到传送门口**，其余交给 gates.update 的正常判定 ——
+       于是走的仍是玩家那条 beginPortal + onCovered 链路（终章分支会收掉
+       过场并弹大结算），而不是 Alt+, 那种绕过演出的跳关。
+       和 forceClear 同一条理由：软件光栅下靠长按 W 走过去极不稳定，
+       而要验的是"进门之后会发生什么"，不是"走得到吗"。 */
+    walkIntoExit() {
+      const pose = gates.debugEntryPose?.();
+      if (!pose || !character) return false;
+      character.position.set(pose.position.x, character.position.y, pose.position.z);
+      character.velocity.set(0, 0, 0);
       return true;
     },
     /* 把里程直接推到终点。验证用 —— 真跑 3 公里在软件光栅下要好几分钟，
@@ -700,6 +731,24 @@ const gates = new ExitField(scene, renderer);
 const hud = new Hud(document.getElementById("hud"), document.getElementById("hud-center"));
 const clearance = new ClearanceScreen(document.getElementById("app"));
 
+/** 调试用：把 Boss 整个摘掉。Alt+E 和 __dbg.forceClear 共用这一份 ——
+ *  拆成两处写迟早漂移（锁定、autopilot、extraTarget 三个副作用容易漏）。 */
+function removeBossForDebug() {
+  if (!boss) return false;
+  console.info(`[debug] 清除 ${boss.spec.name}`);
+  if (lockedTarget === boss) {
+    follow.setLock(null);
+    lockedTarget = null;
+  }
+  autopilot.enabled = false;
+  scene.remove(boss.group);
+  enemies.setExtraTarget(null);
+  boss.dispose();
+  boss = null;
+  bossChart = null;
+  return true;
+}
+
 /** 出门那一刻记下本关成绩。连击用本关峰值，赛车用过线时的残血。 */
 function levelClearRecord() {
   const kind = run.level?.kind;
@@ -982,6 +1031,9 @@ function loadScene(id) {
   autopilot.enabled = false;
   autopilot.reset();
   resetPerformanceCombo();
+  /* 贴地提示是上一间地板上的东西，换场景必须一起收走（"用过"的记录跨关保留）。
+     可选链：首屏那次 loadScene 跑在这个实例建好之前，那时本来也没东西要清。 */
+  comboHints?.clear();
   /* 换房时在飞的技能必须一起清掉。它们的判定记在**上一间**的敌人身上，
      而那批敌人刚被 clear 掉了；留着的话下一间开局就会挨一发上一间的技能。 */
   targeting?.cancel("room");
@@ -1804,11 +1856,49 @@ let performanceLastInputAt = 0;
 let performanceCastSerial = 0;
 const PERFORMANCE_COMBO_IDLE_MS = 1350;
 
-function setComboFeedback(sequence = "", message = "字母双击 / 三键搓招", state = "") {
+/* 地面搓招提示。全技能开局开放之后，没被提过的招整局都不会被想起来 ——
+   战斗中在脚边淡淡浮一条**还没用过**的按法，用过一次就永远摘掉。
+   声明用 var + 调用侧可选链：loadScene 在模块顶层就会先跑一次（首屏加载），
+   那时这一行还没执行完，const 的 TDZ 会让 clear() 当场抛掉整个启动。 */
+var comboHints = new ComboGroundHints(scene, COMBO_COMMANDS, {
+  isUsable: (command) => comboCommandUnlocked(command),
+});
+
+/* 上一帧画出来的键序列。逐键弹出必须**只给新键**加入场动画 ——
+   整串重建会让已经在屏幕上的键每次都重新弹一遍，读起来像抽搐。 */
+let comboRenderedSequence = "";
+
+/**
+ * 搓招回显：一个键一个块，越靠后越炫。
+ *
+ * 第 1 键素、第 2 键带光环、第 3 键金色重击 —— 用 data-step 交给 CSS 做，
+ * 这样"更炫"是一条 CSS 规则而不是散在 JS 里的三段样式。
+ * cooldown = true 时整串转灰：冷却中按出来的招不会真的放出去，
+ * 回显必须当场说明白，否则玩家会以为是没搓中。
+ */
+function setComboFeedback(sequence = "", message = "单键出招 / Q · Z 三键技能", state = "", cooldown = false) {
   if (!comboSequenceEl || !comboReadoutEl || !comboInputEl) return;
-  comboSequenceEl.textContent = sequence || "—";
+
+  if (sequence !== comboRenderedSequence) {
+    /* 只有仍是同一条前缀时才保留已有的键块；输错重起会换掉整串，
+       这时全部重建才对（新的第一键应该重新弹一次）。 */
+    const keep = sequence.startsWith(comboRenderedSequence) ? comboRenderedSequence.length : 0;
+    if (keep === 0) comboSequenceEl.replaceChildren();
+    else while (comboSequenceEl.children.length > keep) comboSequenceEl.lastChild.remove();
+
+    for (let i = keep; i < sequence.length; i += 1) {
+      const key = document.createElement("b");
+      key.className = "combo-key";
+      key.dataset.step = String(Math.min(3, i + 1));
+      key.textContent = sequence[i];
+      comboSequenceEl.append(key);
+    }
+    comboRenderedSequence = sequence;
+  }
+
   comboReadoutEl.textContent = message;
   comboInputEl.dataset.state = state;
+  comboInputEl.classList.toggle("cooldown", Boolean(cooldown));
   comboInputEl.classList.toggle("active", Boolean(sequence));
   if (sequence) comboFeedbackUntil = performance.now() + 1650;
   if (state === "success" || state === "fail") {
@@ -1818,11 +1908,58 @@ function setComboFeedback(sequence = "", message = "字母双击 / 三键搓招"
   }
 }
 
+/* 回显跟随头部用的临时量。每帧一次投影，不新建 Vector3。 */
+const _comboAnchor = new THREE.Vector3();
+
+/**
+ * 把回显钉在角色头顶。
+ *
+ * 固定在屏幕顶端时，玩家的眼睛在角色和屏幕顶之间来回跳；跟着头走之后
+ * 搓招反馈就在视线里。头骨拿不到（模型还没加载、变形中）时退回 CSS 里
+ * 那个顶部默认位，绝不把回显甩到画面外。
+ */
+function anchorComboInputToHead() {
+  if (!comboInputEl) return;
+  const head = character?.bones?.get("Head");
+  if (!head || !follow?.camera) {
+    comboInputEl.classList.remove("tracking");
+    return;
+  }
+  head.getWorldPosition(_comboAnchor);
+  _comboAnchor.y += 1.15;                 // 抬到头顶上方，不糊在脸上
+  _comboAnchor.project(follow.camera);
+  // z > 1 = 在相机背后：投影会翻到反面，这时不能跟，退回固定位
+  if (_comboAnchor.z > 1) {
+    comboInputEl.classList.remove("tracking");
+    return;
+  }
+  const rect = stage.getBoundingClientRect();
+  const x = (_comboAnchor.x * 0.5 + 0.5) * rect.width;
+  const y = (-_comboAnchor.y * 0.5 + 0.5) * rect.height;
+  /* 夹在安全区里：角色贴边或贴顶时，回显不该跟出屏幕，也不该压到
+     顶部关卡血条（约 96px）上去。 */
+  const clampedX = THREE.MathUtils.clamp(x, 140, Math.max(140, rect.width - 140));
+  const clampedY = THREE.MathUtils.clamp(y, 108, Math.max(108, rect.height - 150));
+  comboInputEl.style.left = `${clampedX}px`;
+  comboInputEl.style.top = `${clampedY}px`;
+  comboInputEl.classList.add("tracking");
+  // verify 用：本帧头顶锚点的屏幕坐标，用来断言回显真的钉在头上
+  stage.dataset.comboAnchor = `${Math.round(clampedX)},${Math.round(clampedY)}`;
+}
+
 function refreshComboInput() {
   if (!comboInputEl) return;
+  if (comboInputEl.classList.contains("active")) anchorComboInputToHead();
   if (performance.now() > comboFeedbackUntil) {
     comboInputEl.classList.remove("active");
+    comboInputEl.classList.remove("cooldown");
     comboInputEl.dataset.state = "";
+    /* 淡出后清空已渲染的序列：不清的话下一次搓同一串会被当成"没变化"，
+       一个键都不弹，回显直接原地复活。 */
+    if (comboRenderedSequence) {
+      comboRenderedSequence = "";
+      comboSequenceEl?.replaceChildren();
+    }
   }
 }
 
@@ -1922,9 +2059,16 @@ function comboAimParams(skill) {
   if (rawDistance < 1e-3) direction.copy(facingVector());
   else direction.multiplyScalar(1 / rawDistance);
   const maxDistance = skill.range ?? Math.max(8, rawDistance);
+  /* ── 贯穿技能不收缩射程 ──
+   * 默认行为是把线段夹到锁定目标身上：线段止于第一个敌人，后面的人根本不在
+   * 判定范围里。光矛 / 疫种（gameplay.fullRange）的签名就是打穿一整条线，
+   * 所以它们只借用**方向**，长度永远取满射程。 */
+  const fullRange = Boolean(skill.gameplay?.fullRange) && !skill.selfCentered;
   const distance = skill.selfCentered
     ? (skill.zoneRadius || skill.range || 3)
-    : THREE.MathUtils.clamp(rawDistance || maxDistance, skill.selfCentered ? 0 : (skill.minRange ?? 0), maxDistance);
+    : fullRange
+      ? maxDistance
+      : THREE.MathUtils.clamp(rawDistance || maxDistance, skill.minRange ?? 0, maxDistance);
   if (skill.shape === "path") {
     const pathDistance = THREE.MathUtils.clamp(rawDistance || 10, 4, Math.min(maxDistance || 12, 16));
     const side = new THREE.Vector3(-direction.z, 0, direction.x);
@@ -1950,6 +2094,8 @@ function finishPerformanceCommand(command, sequence, started) {
     return false;
   }
   setComboFeedback(sequence, `${command.label} · 已释放`, "success");
+  // 真的放出来了才算"用过"：地面提示从此不再提这一条
+  comboHints.markUsed(command.targetId);
   performanceCastSerial += 1;
   stage.dataset.lastPerformanceSkill = command.targetId;
   stage.dataset.lastPerformanceCombo = sequence;
@@ -1961,7 +2107,9 @@ function releasePerformanceCommand(command, keys) {
   const sequence = keys.join("");
   const reason = comboBlockedReason(command);
   if (reason) {
-    setComboFeedback(sequence, `${command.label} · ${reason}`, "fail");
+    // 冷却挡下的搓招转灰显示，和其它"放不出来"的原因区分开
+    setComboFeedback(sequence, `${command.label} · ${reason}`, "fail",
+      comboCommandCooldown(command) > 0);
     return false;
   }
 
@@ -2018,9 +2166,12 @@ function handlePerformancePad({ index, label, time: inputTime }) {
     return;
   }
 
-  const hasPrefix = COMBO_COMMANDS.some((command) => command.keys.startsWith(sequence));
-  if (hasPrefix) {
-    setComboFeedback(sequence, "指令输入中", "match");
+  const branches = COMBO_COMMANDS.filter((command) => command.keys.startsWith(sequence));
+  if (branches.length) {
+    /* 这条前缀能走到的招全都在冷却时提前转灰：玩家搓完才发现放不出来，
+       会误以为是自己没搓中。只要还有一条能放就保持亮色。 */
+    const allCooling = branches.every((command) => comboCommandCooldown(command) > 0);
+    setComboFeedback(sequence, allCooling ? "冷却中" : "指令输入中", "match", allCooling);
     return;
   }
 
@@ -2122,11 +2273,11 @@ const MOVES = [
       lightIndex = (lightIndex + 1) % COMBAT.light.length;
       return playMove(COMBAT.light[lightIndex]);
     } },
-  { id: "slashX", badge: "XX", label: "疾横斩", group: "近战", combat: true, move: "slashX" },
+  { id: "slashX", badge: "H", label: "疾横斩", group: "近战", combat: true, move: "slashX" },
   { id: "chopX", key: "KeyK", badge: "K", label: "重下劈", group: "近战", combat: true, move: "chopX" },
   { id: "spin", key: "KeyO", badge: "O", label: "回旋斩（两段）", group: "近战", combat: true, move: "spin" },
   { id: "kick", key: "Semicolon", badge: ";", label: "回旋踢", group: "近战", combat: true, move: "kick" },
-  { id: "flurry", badge: "FF", label: "极速连刺（四连）", group: "近战", combat: true, move: "flurry" },
+  { id: "flurry", badge: "F", label: "极速连刺（四连）", group: "近战", combat: true, move: "flurry" },
 
   { id: "lunge", key: "KeyI", badge: "I", label: "突进刺", group: "位移", combat: true, move: "lunge" },
   { id: "dash", key: "KeyG", badge: "G", label: "前冲斩", group: "位移", combat: true, move: "dash" },
@@ -2134,7 +2285,7 @@ const MOVES = [
   { id: "triple", key: "KeyY", badge: "Y", label: "三连刺", group: "位移", combat: true, move: "triple" },
   { id: "roll", key: "KeyR", badge: "R", label: "前滚翻", group: "位移", combat: true, move: "roll" },
   { id: "sidestep", key: "KeyT", badge: "T", label: "侧闪", group: "位移", combat: true, move: "sidestep" },
-  { id: "sideflip", badge: "QQ", label: "侧空翻", group: "位移", combat: true, move: "sideflip" },
+  { id: "sideflip", badge: "V", label: "侧空翻", group: "位移", combat: true, move: "sideflip" },
   /* 空格 = 前滚翻（只滚一下）。滑铲单独挂面板，不跟空格抢。
    * 面板上分成两个按钮，各自直接播对应的招式 —— 面板是"我要看这个动作"的
    * 入口，不该被速度条件卡住（点了没反应的按钮比没有按钮更糟）。 */
@@ -2142,8 +2293,8 @@ const MOVES = [
     run: () => runSpace() },
   { id: "slide", badge: "点", label: "滑铲", group: "位移", combat: true, move: "slide" },
 
-  { id: "launch", badge: "UU", label: "上挑斩", group: "近战", combat: true, move: "launch" },
-  { id: "backdash", badge: "BB", label: "后跃拉开", group: "位移", combat: true, move: "backdash" },
+  { id: "launch", badge: "U", label: "上挑斩", group: "近战", combat: true, move: "launch" },
+  { id: "backdash", badge: "B", label: "后跃拉开", group: "位移", combat: true, move: "backdash" },
 
   /* 空中三条。键位取 B / N / M 是**物理上相邻**的三个键 —— 空战是一组连着用的
    * 动作（跳起来、空中砍、砸下去），键挨着才按得出来。
@@ -2176,7 +2327,9 @@ const MOVES = [
   { id: "spellWard", key: "Slash", badge: "/", label: "墨盾（1.5s 无敌）", group: "法术", combat: true, move: "spellWard" },
 
   { id: "burst", key: "KeyP", badge: "P", label: "蓄力爆发", group: "技能 / 形态", combat: true, move: "burst" },
-  { id: "vortex", badge: "VV", label: "裂变重组", group: "技能 / 形态", combat: true,
+  /* 裂变重组和变形已从搓招表移除（用户点名去掉 VV / JVM），
+     只保留面板入口，所以 badge 用"点"标明它没有键位。 */
+  { id: "vortex", badge: "点", label: "裂变重组", group: "技能 / 形态", combat: true,
     run: () => startVortex() },
   { id: "morph", key: "KeyV", badge: "V", label: "变形：人 ⇄ 车", group: "技能 / 形态",
     run: () => startMorph(),
@@ -2212,7 +2365,7 @@ const MOVES = [
   })),
   /* 千刃的碎裂演出：它是 oneShot，不是"展开后停住"的姿态。
    * 只有装备千刃时才有意义，所以按钮在别的武器下灰掉（needsQianren）。 */
-  { id: "shatter", badge: "ZZ", label: "千刃 · 刀化万千", group: "武器 · 手持",
+  { id: "shatter", badge: "QY", label: "千刃 · 刀化万千", group: "武器 · 手持",
     combat: true, needsQianren: true,
     run: () => {
       if (!rack.triggerBurst()) return false;
@@ -2480,8 +2633,8 @@ function playMove(move, {
   if (rhythmInput && isAttackMove(move)
       && !force && tsOverride == null && conductor.playing && !immediate
       && morph?.state !== "bike" && !run.dead) {
-    /* 指引条和判定共用 rhythmchain 的 2x 伪节拍：音乐仍每约 214ms 一格，
-       但动作命点每约 107ms 一次，同一声音格里可以接收两次攻击。 */
+    /* 指引条和判定共用 rhythmchain 的 RHYTHM_RATE。现在是 1：动作命点与
+       音乐同频，每约 214ms 一次（一格声音一次命点，可触发频率减半）。 */
     const timing = rhythm.measure(conductor);
     if (timing.grade) {
       beatGrade = timing.grade;
@@ -3130,6 +3283,14 @@ function beginImportedCast(skill, params) {
   const beatCancel = Boolean(attackState?.inRecovery);
   if (attackState && !beatCancel) return false;
 
+  /* 贯穿技能（gameplay.fullRange）在这里统一把射程拉满，两条瞄准入口都覆盖：
+     搓招走 comboAimParams，鼠标瞄准走 CastingTargeting 的 onLineCast，
+     两边都会把 distance 夹到玩家点中的那个目标上。光矛 / 疫种只用方向，
+     长度必须是满射程，否则线段止于第一个敌人、后面的人不在判定里。 */
+  if (params.kind === "line" && !skill.selfCentered && skill.gameplay?.fullRange) {
+    params.distance = skill.range ?? params.distance;
+  }
+
   /* 落点 = 确认时的 origin + direction × distance。
      存进 params 而不是替换掉三个原值：区域技能的落点就是它本身，
      出手时对这两类要做不同的事，原值留着才分得清。 */
@@ -3231,7 +3392,9 @@ function resolveCastFromCurrentPosition(skill, params) {
   const range = skill.range ?? raw;
   params.origin.copy(_castOrigin);
   params.direction.copy(_castDir);
-  params.distance = Math.min(raw, range);
+  /* 贯穿技能只借落点定方向，长度恒为满射程 —— 这里如果照常 min(raw, range)，
+     出手帧会把上面刚拉满的距离重新缩回落点，光矛又变成"只打第一个人"。 */
+  params.distance = skill.gameplay?.fullRange ? range : Math.min(raw, range);
   // 角色也转过去对准新方向，否则技能会从侧面甩出去
   character.yaw = Math.atan2(_castDir.x, _castDir.z);
   return true;
@@ -3275,6 +3438,13 @@ function releaseImportedCast() {
       ability, elementId: skill.id,
       points: params.points, pointCount: params.pointCount,
     });
+  }
+
+  /* 出手时的真实线段长度。贯穿技能"有没有打满射程"没法从画面上量 ——
+     verify 读这一格和 skill.range 比。放在三条分支之后，forge 和上游
+     线技能都能覆盖到（光矛就是 forge，挂在 else-if 里会永远记不到）。 */
+  if (params.kind === "line") {
+    lastLineCast = { id: skill.id, distance: params.distance, range: skill.range ?? 0 };
   }
 
   if (!ability) return;
@@ -3598,6 +3768,8 @@ let morph = null;
    所以和 vfx / vortex 一样是 null 起步 —— 之前所有调用点都带 ?. */
 let casting = null;
 let castingDamage = null;
+/** 最近一次线技能出手的实际长度（verify 用；见 releaseImportedCast）。 */
+let lastLineCast = null;
 /* 自研技能（src/forge/）。和 casting 并列而不是塞进它 —— 那一层是
    两个上游沙盒的适配器，把自己写的东西塞进适配器只会让两者都难读。 */
 let forge = null;
@@ -4639,6 +4811,14 @@ function frame() {
   }
   consumePerformanceInputs(performanceMode);
   refreshComboInput();
+  /* 地面按法提示。只在正式战斗里冒（performanceMode 已经排掉了演出、
+     摩托、技能树和清场后的自由走动），死亡时也不再新增。 */
+  comboHints.update(
+    realDt,
+    character?.position ?? null,
+    character?.yaw ?? 0,
+    performanceMode && !run.dead && !comboGuideOpen,
+  );
   const lookDelta = input.takeLook();
   // 炼狱机道必须始终看向高速行驶方向；其余场景（包括摩托形态）都允许自由环视。
   if (!activeStage?.spec.rideOnly && !levelTransition.portalPlaying) follow.look(lookDelta);
@@ -4841,7 +5021,10 @@ function frame() {
    * 招式派发那边有对称的一条：Alt 按住时不派发任何招式，两层互不串。 */
   const altLayer = input.isDown("AltLeft") || input.isDown("AltRight");
   if (altLayer && input.consume("KeyN") && npr) npr.enabled = !npr.enabled;
-  if (input.consume("KeyH")) {
+  /* 指令谱开关 = `（反引号）。原来占的是 H，但 26 个字母要全部还给
+     动作和技能（H 现在是疾横斩），所以挪到字母区外面这个空键上。
+     必须排除 Alt：Alt+` 是调试清场，两者共用同一个物理键。 */
+  if (!altLayer && input.consume("Backquote")) {
     comboGuideOpen = !comboGuideOpen;
     comboGuideEl?.classList.toggle("hidden", !comboGuideOpen);
     if (comboGuideOpen) {
@@ -4895,19 +5078,7 @@ function frame() {
      和 Alt+` 是一对：那个清杂兵，这个清 Boss。
      Boss 血厚（620+）、韧性是杂兵的 6 倍，光靠打很久才能清场，
      而调场景、试走位、看门开不开的时候不想跟它耗。 */
-  if (altLayer && input.consume("KeyE") && boss) {
-    console.info(`[debug] 清除 ${boss.spec.name}`);
-    if (lockedTarget === boss) {
-      follow.setLock(null);
-      lockedTarget = null;
-    }
-    autopilot.enabled = false;
-    scene.remove(boss.group);
-    enemies.setExtraTarget(null);
-    boss.dispose();
-    boss = null;
-    bossChart = null;
-  }
+  if (altLayer && input.consume("KeyE") && boss) removeBossForDebug();
   if (altLayer && input.consume("KeyM") && motionbricks) motionbricks.toggle();
 
   /* Alt+1..7 逐个预览分镜。见 previewShot 的注释 —— 这是调镜头语言的主入口。
@@ -5249,7 +5420,19 @@ function frame() {
      * 伤害结算仍在 fireHit 里（按 hit 比例触发），连段状态机仍然没有。 */
     if (!dead) {
       const shiftHeld = input.isDown("ShiftLeft") || input.isDown("ShiftRight");
+      /* ── 空格 = 前滚翻，两种模式都生效 ──
+       * 闪避是保命键，不该要求先搓 RR / JEV 才滚得出来。空格不是演奏字母
+       * （PERFORMANCE_KEYS 只收字母），所以正式战斗里也能直接 consume 到；
+       * 下面的 MOVES 循环会跳过 dodge，避免自由模式里一按滚两次。 */
+      if (input.consume("Space")
+          && !altLayer && !skillTree.open && !castMotionClip
+          && !riding && !ride?.active
+          && !(isTreeMove("dodge") && !run.isUnlocked("dodge"))) {
+        runSpace();
+      }
       for (const entry of MOVES) {
+        // 空格上面已经单独派发过（正式战斗里也要能滚），这里不能再走一遍
+        if (entry.id === "dodge") continue;
         /* 正式战斗里字母键只负责两键 / 三键演奏。旧动作快捷键和隐藏的右侧
            按钮表仍保留给清场后的自由移动与开发验证，不能和搓招同时触发。 */
         if (performanceMode) continue;
@@ -5681,7 +5864,11 @@ function frame() {
               loadScene(run.sceneId);
             } else {
               console.info("[level] 战役通关");
-              levelTransition.reveal();
+              /* 直接 cancel 而不是 reveal：reveal 在 hold 阶段只会挂一个
+                 pendingReveal，过场卡片（「终幕」）会继续停在屏上等开幕时间走完，
+                 而这一刻已经没有下一关要开幕了 —— 结算屏才是最终画面。
+                 留着过场只会让玩家先盯着一张不动的卡片，还白跑一层渲染。 */
+              levelTransition.cancel();
               presentClearance();
             }
           },

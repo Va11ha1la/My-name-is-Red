@@ -11,7 +11,7 @@ html, body {
   overflow: hidden;
   background: var(--ink);
   color: var(--paper);
-  font: 13px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif;
+  font: 22px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif;
   -webkit-user-select: none;
   user-select: none;
 }
@@ -29,7 +29,7 @@ html, body {
   min-width: 208px;
   border: 1px solid rgba(242, 239, 233, 0.16);
   background: rgba(10, 10, 10, 0.72);
-  font: 11px/1.6 "Cascadia Mono", "Consolas", ui-monospace, monospace;
+  font: 22px/1.6 "Cascadia Mono", "Consolas", ui-monospace, monospace;
   white-space: pre;
   pointer-events: none;
   backdrop-filter: blur(3px);
@@ -137,14 +137,14 @@ html, body {
 #hud-chapter,
 #hud-state {
   color: var(--red);
-  font: 700 9px/1 "Cascadia Mono", "Consolas", monospace;
+  font: 700 22px/1 "Cascadia Mono", "Consolas", monospace;
   letter-spacing: 0.16em;
   text-transform: uppercase;
 }
 #hud-scene {
   overflow: hidden;
   color: var(--paper);
-  font: 800 15px/1 "Songti SC", "SimSun", serif;
+  font: 800 22px/1 "Songti SC", "SimSun", serif;
   letter-spacing: 0.22em;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -164,7 +164,7 @@ html, body {
 .hud-gauge + .hud-gauge { margin-top: 5px; }
 .hud-token {
   color: rgba(242, 239, 233, 0.62);
-  font: 800 12px/1 "Songti SC", "SimSun", serif;
+  font: 800 22px/1 "Songti SC", "SimSun", serif;
 }
 #hud-bar,
 #hud-xp {
@@ -216,7 +216,7 @@ html, body {
 #hud-xp-value,
 #hud-level,
 #hud-points {
-  font: 700 9px/1 "Cascadia Mono", "Consolas", monospace;
+  font: 700 22px/1 "Cascadia Mono", "Consolas", monospace;
   white-space: nowrap;
 }
 #hud-hp { color: rgba(242, 239, 233, 0.86); text-align: right; }
@@ -248,7 +248,7 @@ html, body {
   margin-top: 7px;
   padding-top: 6px;
   border-top: 1px solid rgba(242, 239, 233, 0.08);
-  font: 700 9px/1.2 "Cascadia Mono", "Consolas", monospace;
+  font: 700 22px/1.2 "Cascadia Mono", "Consolas", monospace;
   letter-spacing: 0.08em;
 }
 #hud-meta > i,
@@ -266,7 +266,7 @@ html, body {
   min-height: 12px;
   margin-top: 4px;
   color: rgba(242, 239, 233, 0.42);
-  font: 9px/1.2 "Cascadia Mono", "Consolas", monospace;
+  font: 22px/1.2 "Cascadia Mono", "Consolas", monospace;
   letter-spacing: 0.05em;
 }
 #hud-boons b {
@@ -284,14 +284,14 @@ html, body {
   right: 20px;
   bottom: -22px;
   color: var(--red);
-  font: 800 10px/1 "Cascadia Mono", "Consolas", monospace;
+  font: 800 22px/1 "Cascadia Mono", "Consolas", monospace;
   letter-spacing: 0.12em;
   opacity: 0;
   text-shadow: 0 0 10px rgba(224, 48, 30, 0.9), 0 2px 8px #000;
   transform: translateY(5px);
 }
 #hud-xp-pop.on { animation: xp-pop 1.05s ease-out both; }
-#hud-xp-pop.level-up { color: var(--paper); font-size: 11px; }
+#hud-xp-pop.level-up { color: var(--paper); font-size: 22px; }
 #hud.xp-pulse #hud-xp > i { animation: xp-gauge-pulse 0.42s ease-out; }
 @keyframes xp-pop {
   0% { opacity: 0; transform: translateY(7px) scale(0.94); }
@@ -338,13 +338,13 @@ html, body {
 .boss-heading small,
 .boss-heading b,
 .boss-cadence {
-  font: 700 9px/1 "Cascadia Mono", "Consolas", monospace;
+  font: 700 22px/1 "Cascadia Mono", "Consolas", monospace;
   letter-spacing: 0.16em;
 }
 .boss-heading small { color: var(--red); }
 .boss-heading span {
   color: var(--paper);
-  font: 800 17px/1 "Songti SC", "SimSun", serif;
+  font: 800 22px/1 "Songti SC", "SimSun", serif;
   letter-spacing: 0.34em;
   text-align: center;
   text-indent: 0.34em;
@@ -433,7 +433,7 @@ html, body {
   padding: 4px 12px;
   color: rgba(242, 239, 233, 0.82);
   background: linear-gradient(90deg, transparent, rgba(10, 10, 10, 0.72), transparent);
-  font: 700 10px/1.3 "Cascadia Mono", "Consolas", monospace;
+  font: 700 22px/1.3 "Cascadia Mono", "Consolas", monospace;
   letter-spacing: 0.13em;
 }
 
@@ -480,18 +480,18 @@ body.boss-active #beat-guide { top: 210px; }
 .beat-readout span {
   align-self: center;
   color: rgba(242, 239, 233, 0.4);
-  font: 700 7px/1 "Cascadia Mono", "Consolas", monospace;
+  font: 700 22px/1 "Cascadia Mono", "Consolas", monospace;
   letter-spacing: 0.1em;
 }
 .beat-readout strong {
   color: rgba(242, 239, 233, 0.78);
-  font: 800 20px/0.9 "Cascadia Mono", "Consolas", monospace;
+  font: 800 22px/0.9 "Cascadia Mono", "Consolas", monospace;
 }
 .beat-readout small {
   grid-column: 1 / -1;
   margin-top: 4px;
   color: rgba(242, 239, 233, 0.36);
-  font: 700 7px/1 "Cascadia Mono", "Consolas", monospace;
+  font: 700 22px/1 "Cascadia Mono", "Consolas", monospace;
   letter-spacing: 0.05em;
 }
 .beat-readout-sync small { text-align: right; }
@@ -622,7 +622,7 @@ body.boss-active #beat-guide { top: 210px; }
   left: 50%;
   top: -7px;
   color: var(--paper);
-  font: 900 11px/1 "Cascadia Mono", "Consolas", monospace;
+  font: 900 22px/1 "Cascadia Mono", "Consolas", monospace;
   letter-spacing: 0.16em;
   opacity: 0;
   text-shadow: 0 0 10px rgba(224, 48, 30, 1), 0 2px 8px #000;
@@ -630,7 +630,7 @@ body.boss-active #beat-guide { top: 210px; }
 }
 #beat-grade[data-grade="perfect"] {
   color: var(--paper);
-  font-size: 14px;
+  font-size: 22px;
   text-shadow: 0 0 12px rgba(224, 48, 30, 1), 0 2px 8px #000;
 }
 #beat-grade[data-grade="late"] { color: rgba(242, 239, 233, 0.52); }
@@ -641,12 +641,13 @@ body.boss-active #beat-guide { top: 210px; }
   100% { opacity: 0; transform: translate(-50%, -18px) scale(1.04); }
 }
 
+/* 窄屏只改**布局**，不再单独压字号 —— 全局最小 22px 是用户定的硬底线，
+   这里以前那套 6–14px 的缩小版会把它抵消掉。放不下就靠换行和省略号解决。 */
 @media (max-width: 700px) {
   #hud { top: 8px; width: calc(100vw - 18px); padding: 8px 12px 7px 8px; }
   .hud-vitals { grid-template-columns: 42px minmax(0, 1fr); gap: 7px; }
   .hud-sigil { width: 40px; height: 40px; }
-  .hud-sigil > span { font-size: 20px; }
-  #hud-scene { font-size: 13px; letter-spacing: 0.13em; }
+  #hud-scene { letter-spacing: 0.13em; }
   .hud-heading { gap: 6px; }
   .hud-gauge { grid-template-columns: 18px minmax(0, 1fr) 62px; gap: 5px; }
   .hud-vein { grid-template-columns: 18px minmax(0, 1fr) 50px 50px; }
@@ -655,8 +656,7 @@ body.boss-active #beat-guide { top: 210px; }
   #hud-boons { text-overflow: ellipsis; }
   #boss-hud { top: 112px; width: calc(100vw - 24px); }
   .boss-heading { grid-template-columns: 74px 1fr 38px; gap: 5px; }
-  .boss-heading small { font-size: 7px; }
-  .boss-heading span { font-size: 14px; letter-spacing: 0.2em; text-indent: 0.2em; }
+  .boss-heading span { letter-spacing: 0.2em; text-indent: 0.2em; }
   #beat-guide {
     top: 142px;
     width: calc(100vw - 18px);
@@ -666,8 +666,8 @@ body.boss-active #beat-guide { top: 210px; }
   body.boss-active #beat-guide { top: 190px; }
   .beat-readout { padding: 5px; }
   .beat-readout span { display: none; }
-  .beat-readout strong { grid-column: 1 / -1; font-size: 16px; }
-  .beat-readout small { overflow: hidden; font-size: 6px; text-overflow: ellipsis; white-space: nowrap; }
+  .beat-readout strong { grid-column: 1 / -1; }
+  .beat-readout small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 /* -------------------------------------------------- 精简常驻 HUD
@@ -706,13 +706,13 @@ body.boss-active #beat-guide { top: 210px; }
 }
 #hud-scene {
   flex: 1;
-  font-size: 21px;
+  font-size: 22px;
   letter-spacing: 0.15em;
 }
 #hud-level,
 #hud-points {
   color: rgba(242, 239, 233, 0.68);
-  font: 800 13px/1 "Songti SC", "SimSun", serif;
+  font: 800 22px/1 "Songti SC", "SimSun", serif;
   letter-spacing: 0.08em;
   white-space: nowrap;
 }
@@ -757,10 +757,10 @@ body.boss-active #beat-guide { top: 210px; }
 #hud-xp-pop {
   right: 18px;
   bottom: -28px;
-  font: 900 15px/1 "Songti SC", "SimSun", serif;
+  font: 900 22px/1 "Songti SC", "SimSun", serif;
   letter-spacing: 0.08em;
 }
-#hud-xp-pop.level-up { font-size: 17px; }
+#hud-xp-pop.level-up { font-size: 22px; }
 
 /* Boss 同样做减法：名字、血条、下一招命拍。 */
 #boss-hud {
@@ -784,7 +784,7 @@ body.boss-active #beat-guide { top: 210px; }
 .boss-cadence {
   gap: 10px;
   margin-top: 9px;
-  font: 800 14px/1 "Songti SC", "SimSun", serif;
+  font: 800 22px/1 "Songti SC", "SimSun", serif;
   letter-spacing: 0.08em;
 }
 .boss-cadence > i { width: 36px; }
@@ -834,14 +834,14 @@ body.boss-active #beat-guide { top: auto; }
 }
 #beat-grade {
   top: -13px;
-  font-size: 16px;
+  font-size: 22px;
 }
-#beat-grade[data-grade="perfect"] { font-size: 19px; }
+#beat-grade[data-grade="perfect"] { font-size: 22px; }
 
 #hud-center { gap: 10px; }
 #hud-center span {
   padding: 6px 16px;
-  font: 800 14px/1.35 "Songti SC", "SimSun", serif;
+  font: 800 22px/1.35 "Songti SC", "SimSun", serif;
   letter-spacing: 0.08em;
 }
 
@@ -855,19 +855,19 @@ body.boss-active #beat-guide { top: auto; }
   .hud-sigil { width: 41px; height: 41px; }
   .hud-sigil > span { font-size: 22px; }
   .hud-stack { gap: 6px; }
-  #hud-scene { font-size: 18px; letter-spacing: 0.09em; }
-  #hud-level, #hud-points { font-size: 12px; }
+  #hud-scene { font-size: 22px; letter-spacing: 0.09em; }
+  #hud-level, #hud-points { font-size: 22px; }
   #hud-bar { height: 13px; }
   #boss-hud { top: 96px; width: calc(100vw - 28px); }
-  .boss-heading span { font-size: 19px; }
-  .boss-cadence { font-size: 12px; }
+  .boss-heading span { font-size: 22px; }
+  .boss-cadence { font-size: 22px; }
   #beat-guide {
     bottom: 18px;
     width: calc(100vw - 14px);
     grid-template-columns: 48px minmax(150px, 1fr) 54px;
     gap: 4px;
   }
-  .beat-readout strong { font-size: 19px; }
+  .beat-readout strong { font-size: 22px; }
 }
 
 /* ------------------------------------------------------------ 提示 */
@@ -881,11 +881,11 @@ body.boss-active #beat-guide { top: auto; }
   padding: 10px 12px;
   border-left: 2px solid var(--red);
   background: rgba(10, 10, 10, 0.6);
-  font-size: 11px;
+  font-size: 22px;
   color: rgba(242, 239, 233, 0.72);
   pointer-events: none;
 }
-#hint strong { font-size: 12px; color: var(--paper); letter-spacing: 0.04em; }
+#hint strong { font-size: 22px; color: var(--paper); letter-spacing: 0.04em; }
 #hint.hidden { display: none; }
 
 /* --------------------------------------------------------- 技能演奏
@@ -920,7 +920,7 @@ body.boss-active #beat-guide { top: auto; }
 }
 #combo-guide header > span {
   color: var(--red);
-  font: 800 10px/1 "Cascadia Mono", Consolas, monospace;
+  font: 800 22px/1 "Cascadia Mono", Consolas, monospace;
   letter-spacing: 0.22em;
 }
 #combo-guide header > strong {
@@ -929,12 +929,12 @@ body.boss-active #beat-guide { top: auto; }
 }
 #combo-guide header > small {
   color: rgba(242, 239, 233, 0.52);
-  font-size: 10px;
+  font-size: 22px;
 }
 #combo-guide > p {
   margin: 12px 0 15px;
   color: rgba(242, 239, 233, 0.62);
-  font-size: 12px;
+  font-size: 22px;
   line-height: 1.6;
 }
 #combo-list {
@@ -960,7 +960,7 @@ body.boss-active #beat-guide { top: auto; }
   color: var(--red);
   background: rgba(8, 8, 8, 0.96);
   border-bottom: 1px solid rgba(224, 48, 30, 0.34);
-  font: 800 10px/1 "Cascadia Mono", Consolas, monospace;
+  font: 800 22px/1 "Cascadia Mono", Consolas, monospace;
   letter-spacing: 0.18em;
 }
 .combo-row {
@@ -979,12 +979,12 @@ body.boss-active #beat-guide { top: auto; }
   border-radius: 0;
   color: var(--paper);
   background: rgba(224, 48, 30, 0.1);
-  font: 800 14px/1 "Cascadia Mono", Consolas, monospace;
+  font: 800 22px/1 "Cascadia Mono", Consolas, monospace;
   letter-spacing: 0.12em;
 }
 .combo-row > span { display: grid; gap: 3px; min-width: 0; }
-.combo-row strong { font: 750 13px/1.2 "Segoe UI", system-ui, sans-serif; }
-.combo-row small { color: rgba(242, 239, 233, 0.48); font-size: 10px; }
+.combo-row strong { font: 750 22px/1.2 "Segoe UI", system-ui, sans-serif; }
+.combo-row small { color: rgba(242, 239, 233, 0.48); font-size: 22px; }
 .combo-row[data-status="locked"] { opacity: 0.34; }
 .combo-row[data-status="cooldown"] { opacity: 0.62; }
 .combo-row[data-status="ready"] { border-left: 2px solid var(--red); }
@@ -1000,61 +1000,130 @@ body.boss-active #beat-guide { top: auto; }
 #combo-guide footer {
   margin-top: 13px;
   color: rgba(242, 239, 233, 0.42);
-  font-size: 10px;
+  font-size: 22px;
   text-align: right;
 }
 
+/* ── 搓招回显：画面**上方**，逐键夸张弹出 ──
+ * 位置从底部挪到顶部血条下方 —— 底部压着节奏条，按键记录和踩点提示叠在
+ * 一起谁都看不清。这里没有面板底、没有边框：键块本身就是全部视觉，
+ * 弹出来的东西越少边框越碍事。 */
 #combo-input {
   position: absolute;
   z-index: 24;
   left: 50%;
-  bottom: 94px;
+  top: 86px;
   display: grid;
-  grid-template-columns: auto auto;
-  align-items: baseline;
-  gap: 3px 12px;
-  min-width: 230px;
-  padding: 9px 15px 10px;
-  border-left: 4px solid var(--red);
+  justify-items: center;
+  gap: 6px;
   color: var(--paper);
-  background: rgba(8, 8, 8, 0.84);
-  box-shadow: 8px 8px 0 rgba(224, 48, 30, 0.12);
   opacity: 0;
-  transform: translate(-50%, 12px);
-  transition: opacity 0.14s, transform 0.14s;
+  transform: translate(-50%, -8px);
+  transition: opacity 0.12s;
   pointer-events: none;
 }
-#combo-input.active {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
-#combo-input > small {
-  color: var(--red);
-  font: 800 9px/1 "Cascadia Mono", Consolas, monospace;
-  letter-spacing: 0.2em;
-}
+#combo-input.active { opacity: 1; }
+/* 跟随角色头顶时，JS 每帧写 left/top（角色头顶的屏幕坐标）。
+   这里把自身往左移半个宽、往上移整个高，让锚点落在"回显底边中点" ——
+   于是回显永远悬在头顶正上方，而不是从头顶往右下角铺开。 */
+#combo-input.tracking { transform: translate(-50%, -100%); }
 #combo-sequence {
-  justify-self: end;
-  font: 900 21px/1 "Cascadia Mono", Consolas, monospace;
-  letter-spacing: 0.16em;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 62px;
 }
 #combo-readout {
-  grid-column: 1 / -1;
-  color: rgba(242, 239, 233, 0.62);
-  font-size: 11px;
+  padding: 3px 12px;
+  color: rgba(242, 239, 233, 0.82);
+  background: rgba(8, 8, 8, 0.66);
+  font: 750 22px/1.25 "Segoe UI", system-ui, sans-serif;
+  letter-spacing: 0.04em;
 }
-#combo-input[data-state="match"] #combo-sequence,
-#combo-input[data-state="success"] #combo-sequence { color: var(--red); }
-#combo-input[data-state="fail"] { border-left-color: rgba(242, 239, 233, 0.55); }
-#combo-input.flash { transform: translate(-50%, -4px); }
+
+/* 单个键块。三级台阶：第 1 键素、第 2 键带红光环、第 3 键金色重击。
+   "越多对一个越炫"就是这三档 —— 尺寸、颜色、辉光同时加码。 */
+.combo-key {
+  display: grid;
+  place-items: center;
+  min-width: 54px;
+  padding: 8px 10px;
+  border: 2px solid rgba(242, 239, 233, 0.55);
+  color: var(--paper);
+  background: rgba(8, 8, 8, 0.72);
+  font: 900 34px/1 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.06em;
+  transform-origin: center;
+  animation: combo-key-pop 0.34s cubic-bezier(0.16, 1.4, 0.36, 1) both;
+}
+.combo-key[data-step="2"] {
+  min-width: 64px;
+  border-color: var(--red);
+  border-width: 3px;
+  color: #fff2ee;
+  background: rgba(224, 48, 30, 0.22);
+  box-shadow: 0 0 22px rgba(224, 48, 30, 0.65), inset 0 0 16px rgba(224, 48, 30, 0.35);
+  font-size: 42px;
+  animation-name: combo-key-pop-2;
+  animation-duration: 0.4s;
+}
+.combo-key[data-step="3"] {
+  min-width: 78px;
+  border-color: #ffc228;
+  border-width: 3px;
+  color: #fff8e2;
+  background: linear-gradient(150deg, rgba(255, 194, 40, 0.38), rgba(224, 48, 30, 0.32));
+  box-shadow:
+    0 0 34px rgba(255, 194, 40, 0.85),
+    0 0 70px rgba(224, 48, 30, 0.45),
+    inset 0 0 22px rgba(255, 233, 170, 0.5);
+  font-size: 54px;
+  animation-name: combo-key-pop-3;
+  animation-duration: 0.46s;
+}
+
+/* 三档入场：越靠后冲得越狠、回弹越大、还多一次旋转。 */
+@keyframes combo-key-pop {
+  0%   { opacity: 0; transform: scale(0.5) translateY(-14px); }
+  60%  { opacity: 1; transform: scale(1.14) translateY(0); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes combo-key-pop-2 {
+  0%   { opacity: 0; transform: scale(0.42) translateY(-20px) rotate(-7deg); }
+  55%  { opacity: 1; transform: scale(1.3) translateY(0) rotate(3deg); }
+  100% { opacity: 1; transform: scale(1) translateY(0) rotate(0); }
+}
+@keyframes combo-key-pop-3 {
+  0%   { opacity: 0; transform: scale(0.34) translateY(-26px) rotate(12deg); }
+  45%  { opacity: 1; transform: scale(1.52) translateY(0) rotate(-6deg); }
+  72%  { opacity: 1; transform: scale(0.94) rotate(2deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0); }
+}
+
+/* 冷却：整串转灰并抽掉辉光。玩家搓完发现放不出来时，回显必须当场说清
+   是"在冷却"而不是"没搓中"，两者的处理完全相反。 */
+#combo-input.cooldown .combo-key {
+  border-color: rgba(242, 239, 233, 0.3) !important;
+  color: rgba(242, 239, 233, 0.45) !important;
+  background: rgba(8, 8, 8, 0.72) !important;
+  box-shadow: none !important;
+  filter: grayscale(1);
+}
+#combo-input.cooldown #combo-readout { color: rgba(242, 239, 233, 0.5); }
+
+#combo-input[data-state="fail"]:not(.cooldown) .combo-key {
+  border-color: rgba(242, 239, 233, 0.4);
+  color: rgba(242, 239, 233, 0.6);
+}
+#combo-input.flash #combo-sequence { transform: translateY(-4px); }
 
 @media (max-width: 700px) {
   #combo-guide { padding: 16px 14px 13px; }
   #combo-guide header { grid-template-columns: 1fr auto; }
   #combo-guide header > span { display: none; }
-  #combo-guide header > strong { font-size: 20px; }
+  #combo-guide header > strong { font-size: 22px; }
   #combo-list { grid-template-columns: 1fr; max-height: 58vh; overflow-y: auto; }
-  #combo-input { bottom: 76px; min-width: 210px; }
+  #combo-input { top: 72px; }
 }
 
 kbd {
@@ -1075,7 +1144,7 @@ kbd {
   display: grid;
   place-items: center;
   background: var(--ink);
-  font-size: 12px;
+  font-size: 22px;
   letter-spacing: 0.16em;
   color: rgba(242, 239, 233, 0.6);
   transition: opacity 0.4s;
@@ -1211,7 +1280,7 @@ body.tutorial-open #touch {
 }
 #level-transition .transition-card > span {
   color: var(--red);
-  font: 700 10px/1.2 "Cascadia Mono", Consolas, monospace;
+  font: 700 22px/1.2 "Cascadia Mono", Consolas, monospace;
   letter-spacing: 0.28em;
   text-indent: 0.28em;
 }
@@ -1230,7 +1299,7 @@ body.tutorial-open #touch {
 }
 #level-transition .transition-card > small {
   color: rgba(242, 239, 233, 0.66);
-  font: 10px/1.3 "Cascadia Mono", Consolas, monospace;
+  font: 22px/1.3 "Cascadia Mono", Consolas, monospace;
   letter-spacing: 0.16em;
 }
 #level-transition.holding .transition-card > small::after {
@@ -1339,7 +1408,7 @@ body.touch #hint { display: none; }
 }
 #moves h4 {
   margin: 0 0 2px;
-  font-size: 10px;
+  font-size: 22px;
   font-weight: 600;
   letter-spacing: 0.14em;
   color: rgba(242, 239, 233, 0.5);
@@ -1353,7 +1422,7 @@ button.move {
   border: 1px solid rgba(242, 239, 233, 0.16);
   background: rgba(242, 239, 233, 0.05);
   color: var(--paper);
-  font: 11px/1.35 "Segoe UI", system-ui, sans-serif;
+  font: 22px/1.35 "Segoe UI", system-ui, sans-serif;
   text-align: left;
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s;
@@ -1376,7 +1445,7 @@ button.move .mv-key {
   padding: 0 3px;
   border: 1px solid rgba(242, 239, 233, 0.22);
   border-radius: 2px;
-  font: 10px/1.4 "Cascadia Mono", Consolas, ui-monospace, monospace;
+  font: 22px/1.4 "Cascadia Mono", Consolas, ui-monospace, monospace;
   color: rgba(242, 239, 233, 0.62);
   text-align: center;
 }
@@ -1408,7 +1477,7 @@ body.touch #moves { width: 148px; }
   grid-column: 1 / -1;
   margin-bottom: 2px;
   color: #e0301e;
-  font: 700 11px/1.2 monospace;
+  font: 700 22px/1.2 monospace;
   letter-spacing: 0.16em;
 }
 
@@ -1420,7 +1489,7 @@ body.touch #moves { width: 148px; }
 #ride-hud em {
   margin: 0 16px 3px 8px;
   color: #e0301e;
-  font: 700 12px/1 monospace;
+  font: 700 22px/1 monospace;
   font-style: normal;
 }
 
@@ -1428,7 +1497,7 @@ body.touch #moves { width: 148px; }
   align-self: center;
   padding-left: 14px;
   border-left: 1px solid rgba(243, 239, 231, 0.32);
-  font: 700 12px/1.45 sans-serif;
+  font: 700 22px/1.45 sans-serif;
   letter-spacing: 0.06em;
 }
 
@@ -1444,7 +1513,7 @@ body.touch #moves { width: 148px; }
   padding: 8px 0 3px;
   border-left: 0;
   color: #f3efe7;
-  font-size: 15px;
+  font-size: 22px;
 }
 
 /* 里程条。驾驶关没有敌人可数，"还要跑多久"必须看得见，
@@ -1492,13 +1561,13 @@ body.touch #moves { width: 148px; }
 
 #human-restore-prompt small {
   color: rgba(243, 239, 231, 0.58);
-  font: 700 10px/1.2 monospace;
+  font: 700 22px/1.2 monospace;
   letter-spacing: 0.12em;
 }
 
 #human-restore-prompt strong {
   color: #f3efe7;
-  font: 800 15px/1.2 sans-serif;
+  font: 800 22px/1.2 sans-serif;
   letter-spacing: 0.08em;
 }
 
@@ -1518,11 +1587,16 @@ body.in-cinematic #skill-tree { opacity: 0; transition: opacity 0.35s; }
 
 /* ---------------------------------------------------- 终章通关大结算
  * 铺满屏幕。墨底、纸字、朱红标题；分数要大到占住整张脸。
- * 结算开着时把玩法 HUD 藏掉，免得血条和连击条压在大字上面。 */
+ * 结算开着时把玩法 HUD 藏掉，免得血条和连击条压在大字上面。
+ *
+ * ── z-index 必须高于关卡过场（#level-transition 是 45）──
+ * 终章那条路径是「过场盖住画面 → onCovered 里出结算」，两层同时在屏上。
+ * 结算原本是 40，整块被过场的「终幕」遮罩压在下面：玩家打完只看到过场卡片，
+ * 大结算明明已经弹出来了却一眼都看不到。它是最终画面，本就该盖住一切。 */
 #clearance {
   position: absolute;
   inset: 0;
-  z-index: 40;
+  z-index: 60;
   display: none;
   pointer-events: none;
 }
@@ -1547,7 +1621,7 @@ body.in-cinematic #skill-tree { opacity: 0; transition: opacity 0.35s; }
 }
 .clearance-copy small {
   color: rgba(242, 239, 233, 0.62);
-  font: 800 13px/1 "Cascadia Mono", "Consolas", monospace;
+  font: 800 22px/1 "Cascadia Mono", "Consolas", monospace;
   letter-spacing: 0.46em;
   text-indent: 0.46em;
 }
@@ -1568,13 +1642,13 @@ body.in-cinematic #skill-tree { opacity: 0; transition: opacity 0.35s; }
 .clearance-copy span {
   max-width: min(92vw, 920px);
   color: rgba(242, 239, 233, 0.78);
-  font: 700 clamp(13px, 1.7vw, 20px)/1.45 "Songti SC", "SimSun", serif;
+  font: 700 clamp(22px, 1.7vw, 26px)/1.45 "Songti SC", "SimSun", serif;
   letter-spacing: 0.16em;
 }
 .clearance-copy i {
   margin-top: 18px;
   color: rgba(242, 239, 233, 0.46);
-  font: 700 12px/1 "Cascadia Mono", "Consolas", monospace;
+  font: 700 22px/1 "Cascadia Mono", "Consolas", monospace;
   font-style: normal;
   letter-spacing: 0.22em;
 }
@@ -1642,7 +1716,9 @@ body.clearance-open #skill-tree {
 }
 #skill-tree .st-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  /* 右侧档案栏 300 → 380：字号抬上去之后，300px 会把技能名和属性值挤到换行。
+     加宽比缩字更对 —— 用户点名这一栏字太小。 */
+  grid-template-columns: minmax(0, 1fr) 380px;
   gap: 16px;
   min-height: 0;
 }
@@ -1728,7 +1804,8 @@ body.clearance-open #skill-tree {
 }
 #skill-tree .st-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  /* 列宽跟着字号走：148px 装不下放大后的「技能名 + 按键」，会挤成两行。 */
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   gap: 8px;
   align-content: start;
   height: 100%;
@@ -1747,12 +1824,12 @@ body.clearance-open #skill-tree {
   text-align: left;
 }
 #skill-tree .st-item b {
-  font: 700 13px/1.2 "Songti SC", "SimSun", serif;
-  letter-spacing: 0.12em;
+  font: 700 18px/1.2 "Songti SC", "SimSun", serif;
+  letter-spacing: 0.1em;
 }
 #skill-tree .st-item span {
-  color: rgba(242, 239, 233, 0.42);
-  font: 10px/1 "Cascadia Mono", Consolas, monospace;
+  color: rgba(242, 239, 233, 0.6);
+  font: 700 16px/1 "Cascadia Mono", Consolas, monospace;
 }
 #skill-tree .st-item.ready { border-color: rgba(224, 48, 30, 0.55); }
 #skill-tree .st-item.owned { border-color: var(--red); background: rgba(224, 48, 30, 0.14); }
@@ -1794,22 +1871,24 @@ body.clearance-open #skill-tree {
   padding: 16px 16px 14px;
   border-top: 1px solid rgba(242, 239, 233, 0.1);
 }
+/* ── 右侧档案栏字号（2026-08-15 用户："还是太小了"）──
+   这一栏是读说明和属性的地方，不是图标栏，密度让位给可读性。 */
 #skill-tree .st-card-kicker {
   color: var(--red);
-  font: 700 10px/1 "Cascadia Mono", Consolas, monospace;
-  letter-spacing: 0.28em;
+  font: 700 16px/1 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.22em;
 }
 #skill-tree .st-card h3 {
-  margin: 8px 0 8px;
-  font: 800 26px/1 "Songti SC", "SimSun", serif;
+  margin: 10px 0 10px;
+  font: 800 32px/1.1 "Songti SC", "SimSun", serif;
   letter-spacing: 0.16em;
 }
 #skill-tree .st-card p {
-  min-height: 48px;
-  margin: 0 0 10px;
-  color: rgba(242, 239, 233, 0.72);
-  font-size: 12px;
-  line-height: 1.65;
+  min-height: 62px;
+  margin: 0 0 12px;
+  color: rgba(242, 239, 233, 0.82);
+  font-size: 19px;
+  line-height: 1.6;
 }
 #skill-tree .st-stats {
   display: grid;
@@ -1825,21 +1904,22 @@ body.clearance-open #skill-tree {
   border-bottom: 1px solid rgba(242, 239, 233, 0.08);
 }
 #skill-tree .st-stats dt {
-  color: rgba(242, 239, 233, 0.38);
-  font: 700 10px/1 "Cascadia Mono", Consolas, monospace;
-  letter-spacing: 0.16em;
+  color: rgba(242, 239, 233, 0.52);
+  font: 700 15px/1.2 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.1em;
 }
 #skill-tree .st-stats dd {
   margin: 0;
   color: var(--paper);
-  font: 700 12px/1 "Songti SC", "SimSun", serif;
+  font: 700 18px/1.2 "Songti SC", "SimSun", serif;
 }
 #skill-tree .st-unlock {
   width: 100%;
-  padding: 8px 0;
+  padding: 12px 0;
   border: 1px solid var(--red);
   background: rgba(224, 48, 30, 0.16);
   color: var(--paper);
+  font: 700 19px/1 "Songti SC", "SimSun", serif;
   letter-spacing: 0.18em;
   cursor: pointer;
 }
@@ -1860,10 +1940,10 @@ body.clearance-open #skill-tree {
 #skill-tree .st-meta {
   display: flex;
   gap: 16px;
-  margin-top: 8px;
-  color: rgba(242, 239, 233, 0.58);
-  font: 11px/1.4 "Cascadia Mono", Consolas, monospace;
-  letter-spacing: 0.08em;
+  margin-top: 10px;
+  color: rgba(242, 239, 233, 0.72);
+  font: 16px/1.4 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.06em;
 }
 #skill-tree .st-meta b { color: var(--red); }
 #skill-tree .st-meta em { color: var(--paper); font-style: normal; margin-left: auto; }
@@ -1908,7 +1988,7 @@ body.clearance-open #skill-tree {
 @media (max-width: 700px) {
   #ride-hud { min-width: min(330px, calc(100vw - 36px)); bottom: 16px; }
   #ride-hud strong { font-size: 36px; }
-  #ride-hud [data-ride-state] { font-size: 10px; }
+  #ride-hud [data-ride-state] { font-size: 22px; }
   #human-restore-prompt { bottom: 22px; gap: 10px; }
   #human-restore-prompt small { display: none; }
 }
